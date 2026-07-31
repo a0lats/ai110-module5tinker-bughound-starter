@@ -46,3 +46,11 @@ def test_missing_return_is_penalized():
     )
     assert risk["score"] < 100
     assert any("Return" in r or "return" in r for r in risk["reasons"])
+
+
+def test_over_editing_penalized():
+    original = "def f():\n    return 1\n"
+    bloated = "def f():\n" + "    # comment\n" * 20 + "    return 1\n"
+    result = assess_risk(original_code=original, fixed_code=bloated, issues=[])
+    assert result["should_autofix"] is False
+    assert any("longer" in r for r in result["reasons"])

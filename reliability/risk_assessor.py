@@ -62,6 +62,10 @@ def assess_risk(
         score -= 5
         reasons.append("Bare except was modified, verify correctness.")
 
+    if len(fixed_lines) > len(original_lines) * 1.5:
+        score -= 15
+        reasons.append("Fixed code is much longer than original — possible over-editing.")
+
     # ----------------------------
     # Clamp score
     # ----------------------------
@@ -80,7 +84,7 @@ def assess_risk(
     # ----------------------------
     # Auto-fix policy
     # ----------------------------
-    should_autofix = level == "low"
+    should_autofix = level == "low" and score >= 90
 
     if not reasons:
         reasons.append("No significant risks detected.")

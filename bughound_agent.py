@@ -189,13 +189,17 @@ class BugHoundAgent:
 
     def _normalize_issues(self, arr: List[Any]) -> List[Dict[str, str]]:
         issues: List[Dict[str, str]] = []
+        valid_severities = {"low", "medium", "high"}
         for item in arr:
             if not isinstance(item, dict):
                 continue
+            severity = str(item.get("severity", "Unknown")).strip()
+            if severity.lower() not in valid_severities:
+                severity = "Medium"
             issues.append(
                 {
                     "type": str(item.get("type", "Issue")),
-                    "severity": str(item.get("severity", "Unknown")),
+                    "severity": severity,
                     "msg": str(item.get("msg", "")).strip(),
                 }
             )
