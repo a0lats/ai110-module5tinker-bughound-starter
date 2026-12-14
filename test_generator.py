@@ -20,6 +20,7 @@ A passing suite is evidence, not proof, that the code is correct.
 
 import ast
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 from ai_utils import ask_json, number_lines
@@ -29,7 +30,7 @@ DISCLAIMER = "Passing tests are evidence, not proof. They only check the cases l
 
 LIST_HINTS = ("nums", "numbers", "items", "values", "data", "list", "arr", "scores", "elements", "xs", "lst")
 STR_HINTS = ("name", "text", "word", "msg", "message", "s", "string", "path", "filename", "title", "label")
-MAX_FUNCTIONS = 4
+MAX_FUNCTIONS = 8
 MAX_TESTS_PER_FUNCTION = 7
 
 
@@ -79,12 +80,17 @@ def _issues_in(func: Dict[str, Any], issues: List[Dict[str, Any]]) -> List[Dict[
 
 def offline_tests(code: str, issues: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     tests: List[Dict[str, Any]] = []
-    for func in extract_functions(code)[:MAX_FUNCTIONS]:
+    functions = extract_functions(code)
+    # Test functions that contain detected issues first, so long files still cover the bugs.
+    functions.sort(key=lambda f: (0 if _issues_in(f, issues) else 1, f["start"]))
+    for func in functions[:MAX_FUNCTIONS]:
         name, params = func["name"], func["params"]
         required = params[: len(params) - func["n_defaults"]] if func["n_defaults"] else params
         kinds = [_kind_of(p) for p in required]
         related = _issues_in(func, issues)
-        div_issue = any(i.get("rule_id") == "possible_zero_division" for i in related)
+        div_issues = [i for i in related if i.get("rule_id") == "possible_zero_division"]
+        # Text to the right of each division, e.g. "len(scores)" or "old * 100".
+        denominators = " ".join(str(i.get("evidence", "")).split("/", 1)[-1] for i in div_issues)
         normal_args = [NORMAL[k] for k in kinds]
         made = []
 
@@ -100,7 +106,7 @@ def offline_tests(code: str, issues: List[Dict[str, Any]]) -> List[Dict[str, Any
         for index, (param, kind) in enumerate(zip(required, kinds)):
             edge_args = list(normal_args)
             edge_args[index] = EDGE[kind]
-            is_issue_test = div_issue and kind in ("num", "list")
+            is_issue_test = bool(div_issues) and kind in ("num", "list") and re.search(rf"\b{re.escape(param)}\b", denominators) is not None
             made.append(
                 {
                     "function": name,
