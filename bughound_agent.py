@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from reliability.risk_assessor import assess_risk
+from schemas import validate_issue_list
 
 # Directory where prompt templates live, relative to this file
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
@@ -74,7 +75,7 @@ class BugHoundAgent:
         # Load prompt templates from prompts/ folder
         system_prompt = _load_prompt("analyzer_system.txt")
         user_template = _load_prompt("analyzer_user.txt")
-        user_prompt = user_template.replace("{{CODE}}", code_snippet)
+        user_prompt = user_template.replace("{{CODE}}", _number_lines(code_snippet))
 
         # UPDATED: Added exception handling for API errors/rate limits
         try:
@@ -83,7 +84,7 @@ class BugHoundAgent:
             self._log("ANALYZE", f"API Error: {str(e)}. Falling back to heuristics.")
             return self._heuristic_analyze(code_snippet)
 
-        issues = self._parse_json_array_of_issues(raw)
+        issues = self._parse_json_array_of_issues(raw, code_snippet)
 
         if issues is None:
             self._log("ANALYZE", "LLM output was not parseable JSON. Falling back to heuristics.")
@@ -127,31 +128,50 @@ class BugHoundAgent:
     # ----------------------------
     def _heuristic_analyze(self, code: str) -> List[Dict[str, str]]:
         issues: List[Dict[str, str]] = []
+        lines = code.splitlines()
 
-        if "print(" in code:
+        def first_match(predicate) -> Tuple[Optional[int], str]:
+            for number, text in enumerate(lines, start=1):
+                if predicate(text):
+                    return number, text.strip()
+            return None, ""
+
+        line, evidence = first_match(lambda t: "print(" in t)
+        if line is not None:
             issues.append(
                 {
                     "type": "Code Quality",
                     "severity": "Low",
                     "msg": "Found print statements. Consider using logging for non-toy code.",
+                    "line": line,
+                    "evidence": evidence,
+                    "source": "rule",
                 }
             )
 
-        if re.search(r"\bexcept\s*:\s*(\n|#|$)", code):
+        line, evidence = first_match(lambda t: re.search(r"\bexcept\s*:\s*(#|$)", t) is not None)
+        if line is not None:
             issues.append(
                 {
                     "type": "Reliability",
                     "severity": "High",
                     "msg": "Found a bare `except:`. Catch a specific exception or use `except Exception as e:`.",
+                    "line": line,
+                    "evidence": evidence,
+                    "source": "rule",
                 }
             )
 
-        if "TODO" in code:
+        line, evidence = first_match(lambda t: "TODO" in t)
+        if line is not None:
             issues.append(
                 {
                     "type": "Maintainability",
                     "severity": "Medium",
                     "msg": "Found TODO comments. Unfinished logic can hide bugs or missing cases.",
+                    "line": line,
+                    "evidence": evidence,
+                    "source": "rule",
                 }
             )
 
@@ -173,37 +193,27 @@ class BugHoundAgent:
     # ----------------------------
     # Parsing + utilities
     # ----------------------------
-    def _parse_json_array_of_issues(self, text: str) -> Optional[List[Dict[str, str]]]:
+    def _parse_json_array_of_issues(self, text: str, code: Optional[str] = None) -> Optional[List[Dict[str, str]]]:
         text = text.strip()
         parsed = self._try_json_loads(text)
         if isinstance(parsed, list):
-            return self._normalize_issues(parsed)
+            return self._normalize_issues(parsed, code)
 
         array_str = self._extract_first_json_array(text)
         if array_str:
             parsed2 = self._try_json_loads(array_str)
             if isinstance(parsed2, list):
-                return self._normalize_issues(parsed2)
+                return self._normalize_issues(parsed2, code)
 
         return None
 
-    def _normalize_issues(self, arr: List[Any]) -> List[Dict[str, str]]:
-        issues: List[Dict[str, str]] = []
-        valid_severities = {"low", "medium", "high"}
+    def _normalize_issues(self, arr: List[Any], code: Optional[str] = None) -> List[Dict[str, str]]:
+        # Validation lives in schemas.py: unknown severities become "Medium",
+        # and line numbers are checked against the real code.
         for item in arr:
-            if not isinstance(item, dict):
-                continue
-            severity = str(item.get("severity", "Unknown")).strip()
-            if severity.lower() not in valid_severities:
-                severity = "Medium"
-            issues.append(
-                {
-                    "type": str(item.get("type", "Issue")),
-                    "severity": severity,
-                    "msg": str(item.get("msg", "")).strip(),
-                }
-            )
-        return issues
+            if isinstance(item, dict):
+                item.setdefault("source", "ai")
+        return validate_issue_list(arr, code) or []
 
     def _try_json_loads(self, s: str) -> Any:
         try:
@@ -237,3 +247,8 @@ class BugHoundAgent:
 
     def _log(self, step: str, message: str) -> None:
         self.logs.append({"step": step, "message": message})
+
+
+def _number_lines(code: str) -> str:
+    """Prefix each line with its line number so the model can report locations."""
+    return "\n".join(f"{n}| {text}" for n, text in enumerate(code.splitlines(), start=1))

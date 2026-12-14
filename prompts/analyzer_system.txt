@@ -16,3 +16,5 @@ Each issue must be an object with:
 - "type": a short category label
 - "severity": "Low", "Medium", or "High"
 - "msg": a concise explanation
+- "line": the line number where the issue appears (the code is shown with line numbers like "3| ...")
+- "evidence": the exact code text on that line, without the line number prefix

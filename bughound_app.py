@@ -118,8 +118,10 @@ client = None
 client_status = ""
 
 if mode == "Heuristic only (no API)":
-    client = MockClient()
-    client_status = "Using MockClient. No network calls."
+    # No client means the agent uses its offline rules for BOTH analysis and fixing.
+    # (MockClient is kept for tests that simulate a malformed AI response.)
+    client = None
+    client_status = "Offline mode: using built-in rules. No network calls."
 else:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -192,10 +194,14 @@ if run_button:
                 severity = issue.get("severity", "Unknown")
                 msg = issue.get("msg", "").strip()
 
-                badge = f"{issue_type} | {severity}"
+                line = issue.get("line")
+                where = f" | line {line}" if line else ""
+                badge = f"{issue_type} | {severity}{where}"
                 st.markdown(f"**{i}. {badge}**")
                 if msg:
                     st.write(msg)
+                if issue.get("evidence"):
+                    st.code(issue["evidence"], language="python")
 
     with res_right:
         st.subheader("Risk report")

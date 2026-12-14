@@ -6,5 +6,5 @@ Focus on patterns such as:
 - TODO comments
 - logic that could hide errors
 
-Python code:
+Python code (each line is prefixed with its line number and "| "):
 {{CODE}}

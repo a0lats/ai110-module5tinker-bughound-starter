@@ -2,6 +2,10 @@ import os
 from typing import Optional
 
 
+class LLMError(Exception):
+    """Raised when the model call fails or returns nothing, so callers can fall back and say so."""
+
+
 class MockClient:
     """
     Offline stand-in for an LLM client.
@@ -43,20 +47,20 @@ class GeminiClient:
         """
         Sends a single request to Gemini.
 
-        If an error occurs, it returns an empty string, triggering the agent's
-        heuristic fallback logic.
+        Raises LLMError if the call fails or the model returns no text, so the
+        agent can fall back to offline rules AND tell the user it did.
         """
+        merged_prompt = f"{system_prompt}\n\n{user_prompt}".strip()
         try:
-            merged_prompt = f"{system_prompt}\n\n{user_prompt}".strip()
             response = self.client.models.generate_content(
                 model=self.model_name,
                 contents=merged_prompt,
             )
+            # Defensive: response.text can be None or raise if blocked by filters.
+            text = response.text or ""
+        except Exception as e:
+            raise LLMError(f"Gemini request failed: {e}") from e
 
-            # Defensive: response.text can be None or raise an error if blocked by filters.
-            return response.text or ""
-
-        except Exception:
-            # Returning empty string allows the agent to detect the failure
-            # and switch to offline rules.
-            return ""
+        if not text.strip():
+            raise LLMError("Gemini returned an empty response.")
+        return text
