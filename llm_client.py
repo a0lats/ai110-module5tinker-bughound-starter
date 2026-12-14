@@ -52,9 +52,12 @@ class GeminiClient:
         """
         merged_prompt = f"{system_prompt}\n\n{user_prompt}".strip()
         try:
+            from google.genai import types
+
             response = self.client.models.generate_content(
                 model=self.model_name,
                 contents=merged_prompt,
+                config=types.GenerateContentConfig(temperature=self.temperature),
             )
             # Defensive: response.text can be None or raise if blocked by filters.
             text = response.text or ""

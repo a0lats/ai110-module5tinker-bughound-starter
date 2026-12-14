@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 import hints
 import test_generator
-from theme import apply_theme, changed_lines, loading, render_code, render_edit, render_footer, render_header, render_next, render_steps
+from theme import apply_theme, changed_lines, loading, render_badges, render_code, render_edit, render_footer, render_header, render_next, render_steps
 from history import HistoryStore
 from llm_client import GeminiClient
 from workflow import DEVELOPER, LEARNING, Workflow
@@ -102,7 +102,7 @@ model_name = st.sidebar.selectbox(
 temperature = st.sidebar.slider(
     "Temperature", min_value=0.0, max_value=1.0, value=0.2, step=0.1,
     disabled=(engine != "Gemini (requires API key)"),
-    help="Lower values tend to be more consistent. Higher values tend to be more creative.",
+    help="Only used with Gemini. Controls how random the AI's answers are: 0 gives the same, focused answer each time; higher values give more varied answers. Keep it low for debugging.",
 )
 
 st.sidebar.divider()
@@ -211,10 +211,10 @@ def issue_label(i: int) -> str:
 def render_explanation(i: int, show_code: bool = True) -> None:
     e = result["explanations"][i]
     conf = result["issue_confidence"][i]
-    cols = st.columns([1, 1, 2])
-    cols[0].metric("Severity", e["severity"])
-    cols[1].metric("Issue confidence", f"{conf['score']}%")
-    cols[2].caption("Why this confidence: " + " ".join(conf["reasons"]))
+    render_badges(
+        [("Severity", e["severity"]), ("Issue confidence", f"{conf['score']}%")],
+        why="Why this confidence: " + " ".join(conf["reasons"]),
+    )
     if show_code:
         line = issues[i].get("line")
         render_code(code, [line] if line else [], title=e["location"])

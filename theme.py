@@ -8,20 +8,22 @@ import streamlit as st
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Space+Mono:wght@400;700&family=Yellowtail&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Yellowtail&display=swap');
 
 :root {
   --bh-black: #0a0a0b;
   --bh-panel: #141416;
   --bh-line: #3a3a3f;
-  --bh-grey: #8e8e95;
-  --bh-silver: #d7d7dc;
+  --bh-grey: #a9a9b0;
+  --bh-silver: #ececf0;
   --bh-chrome: linear-gradient(180deg, #ffffff 0%, #d9d9de 22%, #6f6f76 48%, #f2f2f5 62%, #9a9aa1 82%, #ffffff 100%);
 }
 
-html, body, [class*="css"], .stMarkdown, p, li, label, input, textarea {
-  font-family: 'Space Mono', ui-monospace, monospace !important;
+html, body, [class*="css"], .stMarkdown, p, li, label, input {
+  font-family: 'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif !important;
 }
+.stMarkdown p, .stMarkdown li { font-size: 1.02rem; line-height: 1.65; color: #ececf0; }
+textarea, pre, code, .bh-code table { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace !important; }
 .stApp {
   background:
     radial-gradient(circle at 85% 10%, rgba(255,255,255,0.05) 0, transparent 35%),
@@ -30,16 +32,12 @@ html, body, [class*="css"], .stMarkdown, p, li, label, input, textarea {
 }
 header[data-testid="stHeader"] { background: transparent; }
 
-/* Headings: chrome type */
+/* Headings: solid and readable; chrome is kept for the logo and main buttons */
 h1, h2, h3 {
-  font-family: 'Orbitron', 'Space Mono', sans-serif !important;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  background: var(--bh-chrome);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent !important;
-  filter: drop-shadow(0 1px 0 #000) drop-shadow(0 0 6px rgba(255,255,255,0.12));
+  font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.01em;
+  color: #f4f4f6 !important;
 }
 
 /* Top strip and hero */
@@ -47,7 +45,7 @@ h1, h2, h3 {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   border-top: 1px solid var(--bh-line); border-bottom: 1px solid var(--bh-line);
   padding: 6px 0; margin-bottom: 1.2rem;
-  font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--bh-grey);
+  font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bh-grey);
 }
 .bh-hero { text-align: center; margin: 0.2rem 0 0.4rem; }
 .bh-title {
@@ -57,12 +55,12 @@ h1, h2, h3 {
   -webkit-text-stroke: 1px rgba(255,255,255,0.35);
   filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 18px rgba(255,255,255,0.18));
 }
-.bh-tagline { margin-top: 0.1rem; font-weight: 700; letter-spacing: 0.22em; color: var(--bh-grey); text-transform: uppercase; font-size: 0.78rem; }
+.bh-tagline { margin-top: 0.1rem; font-weight: 500; letter-spacing: 0.12em; color: var(--bh-grey); text-transform: uppercase; font-size: 0.85rem; }
 
 /* Pipeline stepper */
 .bh-steps { display: flex; gap: 0; margin: 1.2rem 0 1.6rem; border: 1px solid var(--bh-line); border-radius: 2px; overflow: hidden; }
-.bh-step { flex: 1; text-align: center; padding: 0.55rem 0.3rem; font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase;
-  color: #5f5f66; border-right: 1px solid var(--bh-line); background: #0f0f11; }
+.bh-step { flex: 1; text-align: center; padding: 0.6rem 0.3rem; font-size: 0.82rem; letter-spacing: 0.02em;
+  color: #85858c; border-right: 1px solid var(--bh-line); background: #0f0f11; }
 .bh-step:last-child { border-right: none; }
 .bh-step.done { color: var(--bh-silver); background: #17171a; }
 .bh-step.now { color: #0a0a0b; background: var(--bh-chrome); font-weight: 700; }
@@ -75,8 +73,8 @@ section[data-testid="stSidebar"] {
 
 /* Buttons: chrome pills */
 .stButton > button, .stDownloadButton > button {
-  font-family: 'Space Mono', monospace !important; font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.78rem;
+  font-family: 'Inter', sans-serif !important; font-weight: 600;
+  letter-spacing: 0.02em; font-size: 0.9rem;
   border-radius: 999px; border: 1px solid #5b5b62;
   background: linear-gradient(180deg, #2a2a2e 0%, #141416 100%); color: var(--bh-silver);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 0 0 1px #000;
@@ -96,8 +94,8 @@ section[data-testid="stSidebar"] {
   border: 1px solid var(--bh-line); border-radius: 2px; padding: 0.6rem 0.8rem; background: var(--bh-panel);
   position: relative;
 }
-[data-testid="stMetricLabel"] p { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.68rem !important; color: var(--bh-grey); }
-[data-testid="stMetricValue"] { font-family: 'Orbitron', sans-serif !important; color: var(--bh-silver); }
+[data-testid="stMetricLabel"] p { font-size: 0.85rem !important; color: var(--bh-grey); }
+[data-testid="stMetricValue"] { font-family: 'Inter', sans-serif !important; font-weight: 700; color: #ffffff; }
 
 /* Inputs and code */
 textarea, input, [data-baseweb="select"] > div { border-radius: 2px !important; background: #0f0f11 !important; border-color: var(--bh-line) !important; }
@@ -118,10 +116,10 @@ hr { border-color: var(--bh-line) !important; }
 
 /* Code view with highlighted lines */
 .bh-code { border: 1px solid var(--bh-line); border-radius: 2px; background: #0d0d0f; overflow-x: auto; margin: 0.3rem 0 0.8rem; }
-.bh-code-title { font-size: 0.66rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--bh-grey);
+.bh-code-title { font-size: 0.8rem; letter-spacing: 0.02em; color: var(--bh-grey);
   padding: 0.35rem 0.7rem; border-bottom: 1px solid var(--bh-line); background: #121214; }
-.bh-code table { border-collapse: collapse; width: 100%; margin: 0 !important; font-family: 'Space Mono', monospace; font-size: 0.82rem; }
-.bh-code td { padding: 0 0.7rem; white-space: pre; line-height: 1.55; color: #c8c8ce; border: none; }
+.bh-code table { border-collapse: collapse; width: 100%; margin: 0 !important; font-size: 0.88rem; }
+.bh-code td { padding: 0 0.7rem; white-space: pre; line-height: 1.6; color: #e2e2e6; border: none; }
 .bh-code td.n { width: 1%; text-align: right; color: #55555c; user-select: none; border-right: 1px solid #222226; }
 .bh-code tr.hl td { background: linear-gradient(90deg, rgba(230,230,235,0.20), rgba(230,230,235,0.04)); color: #ffffff; }
 .bh-code tr.hl td.n { color: #0a0a0b; background: var(--bh-chrome); font-weight: 700; }
@@ -133,14 +131,20 @@ hr { border-color: var(--bh-line) !important; }
 /* Remaining code blocks (e.g. history diffs) in greyscale */
 [data-testid="stCode"] pre, [data-testid="stCode"] code, [data-testid="stCode"] span { color: #c8c8ce !important; }
 
+/* Badges */
+.bh-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.2rem 0 0.4rem; }
+.bh-badge { border: 1px solid var(--bh-line); background: #17171a; padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.88rem; color: #ffffff; }
+.bh-badge small { color: var(--bh-grey); margin-right: 0.35rem; font-size: 0.8rem; }
+.bh-why { color: var(--bh-grey); font-size: 0.88rem; margin-bottom: 0.4rem; }
+
 /* What's next card */
 .bh-next { border: 1px solid var(--bh-line); border-left: 3px solid var(--bh-silver); background: #121214; padding: 0.7rem 1rem; margin: -0.6rem 0 1.4rem; }
-.bh-next b { display: block; font-size: 0.66rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--bh-grey); margin-bottom: 0.2rem; }
-.bh-next span { color: var(--bh-silver); }
+.bh-next b { display: block; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bh-grey); margin-bottom: 0.2rem; }
+.bh-next span { color: #ffffff; font-size: 1rem; }
 
 /* Loader: a chrome bar sweeping across a track */
 .bh-loader { margin: 0.8rem 0; }
-.bh-loader-text { font-size: 0.72rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--bh-silver); margin-bottom: 0.4rem; }
+.bh-loader-text { font-size: 0.85rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bh-silver); margin-bottom: 0.4rem; }
 .bh-loader-text::after { content: ""; animation: bh-dots 1.2s steps(4, end) infinite; }
 .bh-track { position: relative; height: 6px; border: 1px solid var(--bh-line); background: #0f0f11; overflow: hidden; border-radius: 999px; }
 .bh-track::before { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; left: -35%;
@@ -150,7 +154,7 @@ hr { border-color: var(--bh-line) !important; }
 
 /* Footer */
 .bh-footer { display: flex; justify-content: space-between; margin-top: 2.5rem; padding-top: 0.6rem; border-top: 1px solid var(--bh-line);
-  font-size: 0.65rem; letter-spacing: 0.16em; color: var(--bh-grey); text-transform: uppercase; }
+  font-size: 0.75rem; letter-spacing: 0.08em; color: var(--bh-grey); text-transform: uppercase; }
 </style>
 """
 
@@ -244,3 +248,10 @@ def render_edit(removed: list, added: list) -> None:
     if not rows:
         rows = ['<tr><td class="n"></td><td>(no change)</td></tr>']
     st.markdown(f'<div class="bh-code"><table>{"".join(rows)}</table></div>', unsafe_allow_html=True)
+
+
+def render_badges(items: list, why: str = "") -> None:
+    """Small labeled pills, e.g. [("Severity", "Medium"), ("Issue confidence", "95%")]."""
+    pills = "".join(f'<span class="bh-badge"><small>{html.escape(k)}</small>{html.escape(v)}</span>' for k, v in items)
+    note = f'<div class="bh-why">{html.escape(why)}</div>' if why else ""
+    st.markdown(f'<div class="bh-badges">{pills}</div>{note}', unsafe_allow_html=True)
