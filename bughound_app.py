@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 import hints
 import test_generator
-from theme import apply_theme, render_footer, render_header
+from theme import apply_theme, render_footer, render_header, render_steps
 from history import HistoryStore
 from llm_client import GeminiClient
 from workflow import DEVELOPER, LEARNING, Workflow
@@ -15,7 +15,6 @@ from workflow import DEVELOPER, LEARNING, Workflow
 # ----------------------------
 st.set_page_config(page_title="BugHound", page_icon="🐶", layout="wide")
 apply_theme()
-render_header()
 
 load_dotenv()
 
@@ -120,6 +119,8 @@ else:
         client = GeminiClient(model_name=model_name, temperature=temperature)
         st.sidebar.info("Gemini ready, with offline fallback.")
 
+render_header(mode_label, "Gemini + offline fallback" if client else "Offline rules")
+
 history = get_history()
 wf = Workflow(client=client, history=history)
 
@@ -155,6 +156,22 @@ if not result:
 code = result["code"]
 issues = result["issues"]
 session_id = result["session_id"]
+
+if mode == LEARNING:
+    stage = 1
+    if st.session_state.get("guide"):
+        stage = 2
+    if st.session_state.get("attempt_eval"):
+        stage = 4 if st.session_state["attempt_eval"].get("resolved") else 3
+else:
+    stage = 1
+    if st.session_state.get("patch"):
+        stage = 2
+    if st.session_state.get("tests") or st.session_state.get("validation"):
+        stage = 3
+    if st.session_state.get("validation"):
+        stage = 4
+render_steps(mode, stage)
 
 if any("API Error" in log.get("message", "") for log in result["logs"]):
     st.warning("⚠️ The Gemini request failed, so BugHound used its offline rules instead.")
@@ -311,6 +328,7 @@ if mode == LEARNING and issues:
         if a_col.button("Check my fix", type="primary"):
             with st.spinner("Running your version in the sandbox..."):
                 st.session_state["attempt_eval"] = wf.submit_attempt(guide, attempt, session_id)
+            st.rerun()
         if b_col.button("End guided session"):
             st.session_state.pop("guide", None)
             st.session_state.pop("attempt_eval", None)
@@ -347,6 +365,7 @@ if mode == DEVELOPER and issues:
             st.session_state["patch"] = wf.propose(code, issues, session_id)
             for key in ("tests", "validation", "decision_done"):
                 st.session_state.pop(key, None)
+        st.rerun()
 
     patch = st.session_state.get("patch")
     if patch:
@@ -379,6 +398,7 @@ if mode == DEVELOPER and issues:
             if st.button("Generate tests"):
                 st.session_state["tests"] = wf.generate_tests(code, issues)
                 st.session_state.pop("validation", None)
+                st.rerun()
             gen = st.session_state.get("tests")
             if gen:
                 for note in gen["notes"]:
@@ -394,6 +414,7 @@ if mode == DEVELOPER and issues:
                     st.session_state["validation"] = validation
                     if session_id:
                         wf.record_proposal(session_id, patch, validation)
+                st.rerun()
 
             validation = st.session_state.get("validation")
             if validation:
@@ -423,7 +444,7 @@ if mode == DEVELOPER and issues:
                 if session_id and not st.session_state.get("decision_done"):
                     reason = st.text_input("Reason for your decision (optional)")
                     d1, d2 = st.columns(2)
-                    if d1.button("✦ Approve and apply", type="primary"):
+                    if d1.button("Approve and apply", type="primary"):
                         wf.decide(session_id, patch, validation, approve=True, reason=reason)
                         st.session_state["decision_done"] = "applied"
                         st.rerun()

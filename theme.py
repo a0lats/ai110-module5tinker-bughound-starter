@@ -1,10 +1,10 @@
-"""Y2K chrome theme for the Streamlit UI: black and grey, silver chrome type, stars and barcodes."""
+"""Y2K chrome theme for the Streamlit UI: black and grey, silver chrome type, cursive chrome logo."""
 
 import streamlit as st
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Space+Mono:wght@400;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Space+Mono:wght@400;700&family=Yellowtail&display=swap');
 
 :root {
   --bh-black: #0a0a0b;
@@ -37,31 +37,31 @@ h1, h2, h3 {
   color: transparent !important;
   filter: drop-shadow(0 1px 0 #000) drop-shadow(0 0 6px rgba(255,255,255,0.12));
 }
-h2::before, h3::before { content: "✦ "; }
 
 /* Top strip and hero */
 .bh-strip {
-  display: flex; justify-content: space-between; gap: 1rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   border-top: 1px solid var(--bh-line); border-bottom: 1px solid var(--bh-line);
   padding: 6px 0; margin-bottom: 1.2rem;
   font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--bh-grey);
 }
-.bh-hero { text-align: center; margin: 0.4rem 0 0.2rem; }
-.bh-hero .bh-star { font-size: 1.4rem; color: var(--bh-silver); }
+.bh-hero { text-align: center; margin: 0.2rem 0 0.4rem; }
 .bh-title {
-  font-family: 'Orbitron', sans-serif; font-weight: 900;
-  font-size: clamp(3rem, 9vw, 6.5rem); line-height: 0.95; letter-spacing: 0.04em;
+  font-family: 'Yellowtail', 'Brush Script MT', cursive; font-weight: 400;
+  font-size: clamp(4rem, 11vw, 8rem); line-height: 1.05; padding: 0 0.15em 0.1em;
   background: var(--bh-chrome); -webkit-background-clip: text; background-clip: text; color: transparent;
   -webkit-text-stroke: 1px rgba(255,255,255,0.35);
   filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 18px rgba(255,255,255,0.18));
-  transform: skewX(-6deg);
 }
-.bh-tagline { margin-top: 0.6rem; font-weight: 700; letter-spacing: 0.18em; color: var(--bh-silver); text-transform: uppercase; font-size: 0.85rem; }
-.bh-icons { margin: 0.6rem 0 1.2rem; color: var(--bh-grey); letter-spacing: 0.6em; font-size: 0.9rem; }
-.bh-barcode {
-  display: inline-block; width: 120px; height: 14px; vertical-align: middle; margin: 0 0.6rem;
-  background: repeating-linear-gradient(90deg, var(--bh-silver) 0 2px, transparent 2px 4px, var(--bh-silver) 4px 5px, transparent 5px 8px);
-}
+.bh-tagline { margin-top: 0.1rem; font-weight: 700; letter-spacing: 0.22em; color: var(--bh-grey); text-transform: uppercase; font-size: 0.78rem; }
+
+/* Pipeline stepper */
+.bh-steps { display: flex; gap: 0; margin: 1.2rem 0 1.6rem; border: 1px solid var(--bh-line); border-radius: 2px; overflow: hidden; }
+.bh-step { flex: 1; text-align: center; padding: 0.55rem 0.3rem; font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase;
+  color: #5f5f66; border-right: 1px solid var(--bh-line); background: #0f0f11; }
+.bh-step:last-child { border-right: none; }
+.bh-step.done { color: var(--bh-silver); background: #17171a; }
+.bh-step.now { color: #0a0a0b; background: var(--bh-chrome); font-weight: 700; }
 
 /* Sidebar */
 section[data-testid="stSidebar"] {
@@ -92,7 +92,6 @@ section[data-testid="stSidebar"] {
   border: 1px solid var(--bh-line); border-radius: 2px; padding: 0.6rem 0.8rem; background: var(--bh-panel);
   position: relative;
 }
-[data-testid="stMetric"]::after { content: "✦"; position: absolute; top: 4px; right: 8px; color: var(--bh-grey); font-size: 0.7rem; }
 [data-testid="stMetricLabel"] p { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.68rem !important; color: var(--bh-grey); }
 [data-testid="stMetricValue"] { font-family: 'Orbitron', sans-serif !important; color: var(--bh-silver); }
 
@@ -121,20 +120,23 @@ hr { border-color: var(--bh-line) !important; }
 
 HEADER = """
 <div class="bh-strip">
-  <span>BugHound™ · Debug is learned</span>
-  <span>Y2K // Chrome // Futuristic</span>
-  <span>001 · Tech series ✦</span>
+  <span>BugHound&trade;</span>
+  <span>{mode}</span>
+  <span>{engine}</span>
 </div>
 <div class="bh-hero">
-  <div class="bh-star">✧</div>
-  <div class="bh-title">BUG<br/>HOUND</div>
+  <div class="bh-title">BugHound</div>
   <div class="bh-tagline">Teach the fix. Then ship the fix.</div>
-  <div class="bh-icons">✦ ◎ <span class="bh-barcode"></span> ✧ Y2K ◎ ✦</div>
 </div>
 """
 
+STEPS = {
+    "learning": ["Analyze", "Explain", "Guide", "Your fix", "History"],
+    "developer": ["Analyze", "Explain", "Patch", "Test", "Decide"],
+}
+
 FOOTER = """
-<div class="bh-footer"><span>✦ ✧ ✦ BugHound</span><span>New era. New rules. No silent bugs.</span><span>Y2K forever</span></div>
+<div class="bh-footer"><span>BugHound</span><span>No silent bugs.</span><span>Debug is learned</span></div>
 """
 
 
@@ -142,8 +144,17 @@ def apply_theme() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
 
 
-def render_header() -> None:
-    st.markdown(HEADER, unsafe_allow_html=True)
+def render_header(mode_label: str = "", engine_label: str = "") -> None:
+    st.markdown(HEADER.replace("{mode}", mode_label).replace("{engine}", engine_label), unsafe_allow_html=True)
+
+
+def render_steps(mode: str, current: int) -> None:
+    """Show where the user is in the pipeline. `current` is the index of the active step."""
+    cells = []
+    for index, name in enumerate(STEPS[mode]):
+        state = "done" if index < current else ("now" if index == current else "")
+        cells.append(f'<div class="bh-step {state}">{index + 1:02d} {name}</div>')
+    st.markdown(f'<div class="bh-steps">{"".join(cells)}</div>', unsafe_allow_html=True)
 
 
 def render_footer() -> None:

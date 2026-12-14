@@ -70,7 +70,7 @@ def test_developer_mode_patch_tests_assess_approve_and_restore():
     button(at, "Run tests and assess").click().run()
     assert any(m.label == "Fix confidence" for m in at.metric)
     assert any(m.label == "Risk level" for m in at.metric)
-    button(at, "✦ Approve and apply").click().run()
+    button(at, "Approve and apply").click().run()
     assert "applied" in all_text(at)
     button(at, "Restore").click().run()
     assert "restored" in all_text(at)
