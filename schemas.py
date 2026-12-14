@@ -73,7 +73,7 @@ def validate_issue(item: Any, code: Optional[str] = None) -> Optional[Dict[str, 
     if source not in ("rule", "ai"):
         source = "ai"
 
-    return {
+    issue = {
         "type": issue_type,
         "severity": normalize_severity(item.get("severity")),
         "msg": msg,
@@ -81,6 +81,10 @@ def validate_issue(item: Any, code: Optional[str] = None) -> Optional[Dict[str, 
         "evidence": evidence,
         "source": source,
     }
+    rule_id = item.get("rule_id")
+    if isinstance(rule_id, str) and rule_id.strip():
+        issue["rule_id"] = rule_id.strip()
+    return issue
 
 
 def validate_issue_list(arr: Any, code: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:

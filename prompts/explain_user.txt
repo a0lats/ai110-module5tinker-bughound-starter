@@ -1,0 +1,5 @@
+Issue detected:
+{{ISSUE}}
+
+Python code (each line is prefixed with its line number and "| "):
+{{CODE}}

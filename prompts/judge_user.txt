@@ -1,0 +1,11 @@
+Issue being discussed:
+{{ISSUE}}
+
+Question asked:
+{{QUESTION}}
+
+Learner's answer:
+{{ANSWER}}
+
+Python code (each line is prefixed with its line number and "| "):
+{{CODE}}

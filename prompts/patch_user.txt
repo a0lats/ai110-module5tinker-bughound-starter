@@ -1,0 +1,5 @@
+Issues (0-based list):
+{{ISSUES}}
+
+Python code (each line is prefixed with its line number and "| "; do not include the prefix in replacements):
+{{CODE}}

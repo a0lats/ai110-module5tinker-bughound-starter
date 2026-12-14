@@ -1,0 +1,8 @@
+Detected issues:
+{{ISSUES}}
+
+Functions available to call:
+{{FUNCTIONS}}
+
+Python code (each line is prefixed with its line number and "| "):
+{{CODE}}

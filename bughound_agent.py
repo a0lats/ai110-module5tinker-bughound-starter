@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from reliability.risk_assessor import assess_risk
 from schemas import validate_issue_list
+import offline_rules
 
 # Directory where prompt templates live, relative to this file
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
@@ -146,6 +147,7 @@ class BugHoundAgent:
                     "line": line,
                     "evidence": evidence,
                     "source": "rule",
+                    "rule_id": "print_statement",
                 }
             )
 
@@ -159,6 +161,7 @@ class BugHoundAgent:
                     "line": line,
                     "evidence": evidence,
                     "source": "rule",
+                    "rule_id": "bare_except",
                 }
             )
 
@@ -172,9 +175,12 @@ class BugHoundAgent:
                     "line": line,
                     "evidence": evidence,
                     "source": "rule",
+                    "rule_id": "todo_comment",
                 }
             )
 
+        # Deeper offline checks using Python's own parser (see offline_rules.py).
+        issues.extend(offline_rules.detect(code))
         return issues
 
     def _heuristic_fix(self, code: str, issues: List[Dict[str, str]]) -> str:
