@@ -1,5 +1,9 @@
 """Y2K chrome theme for the Streamlit UI: black and grey, silver chrome type, cursive chrome logo."""
 
+import html
+from contextlib import contextmanager
+from typing import Iterable, Iterator, Optional
+
 import streamlit as st
 
 CSS = """
@@ -112,6 +116,38 @@ hr { border-color: var(--bh-line) !important; }
 /* Radio and checkbox accents */
 [data-baseweb="radio"] div:first-child, [data-baseweb="checkbox"] span { border-color: var(--bh-silver) !important; }
 
+/* Code view with highlighted lines */
+.bh-code { border: 1px solid var(--bh-line); border-radius: 2px; background: #0d0d0f; overflow-x: auto; margin: 0.3rem 0 0.8rem; }
+.bh-code-title { font-size: 0.66rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--bh-grey);
+  padding: 0.35rem 0.7rem; border-bottom: 1px solid var(--bh-line); background: #121214; }
+.bh-code table { border-collapse: collapse; width: 100%; margin: 0 !important; font-family: 'Space Mono', monospace; font-size: 0.82rem; }
+.bh-code td { padding: 0 0.7rem; white-space: pre; line-height: 1.55; color: #c8c8ce; border: none; }
+.bh-code td.n { width: 1%; text-align: right; color: #55555c; user-select: none; border-right: 1px solid #222226; }
+.bh-code tr.hl td { background: linear-gradient(90deg, rgba(230,230,235,0.20), rgba(230,230,235,0.04)); color: #ffffff; }
+.bh-code tr.hl td.n { color: #0a0a0b; background: var(--bh-chrome); font-weight: 700; }
+.bh-code tr.add td { background: rgba(255,255,255,0.10); color: #ffffff; }
+.bh-code tr.add td.n::before { content: "+"; margin-right: 4px; color: var(--bh-silver); }
+.bh-code tr.del td { background: rgba(0,0,0,0.55); color: #6f6f76; text-decoration: line-through; }
+.bh-code tr.del td.n::before { content: "-"; margin-right: 4px; }
+
+/* Remaining code blocks (e.g. history diffs) in greyscale */
+[data-testid="stCode"] pre, [data-testid="stCode"] code, [data-testid="stCode"] span { color: #c8c8ce !important; }
+
+/* What's next card */
+.bh-next { border: 1px solid var(--bh-line); border-left: 3px solid var(--bh-silver); background: #121214; padding: 0.7rem 1rem; margin: -0.6rem 0 1.4rem; }
+.bh-next b { display: block; font-size: 0.66rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--bh-grey); margin-bottom: 0.2rem; }
+.bh-next span { color: var(--bh-silver); }
+
+/* Loader: a chrome bar sweeping across a track */
+.bh-loader { margin: 0.8rem 0; }
+.bh-loader-text { font-size: 0.72rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--bh-silver); margin-bottom: 0.4rem; }
+.bh-loader-text::after { content: ""; animation: bh-dots 1.2s steps(4, end) infinite; }
+.bh-track { position: relative; height: 6px; border: 1px solid var(--bh-line); background: #0f0f11; overflow: hidden; border-radius: 999px; }
+.bh-track::before { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; left: -35%;
+  background: var(--bh-chrome); border-radius: 999px; animation: bh-sweep 1.1s ease-in-out infinite; }
+@keyframes bh-sweep { 0% { left: -35%; } 100% { left: 100%; } }
+@keyframes bh-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+
 /* Footer */
 .bh-footer { display: flex; justify-content: space-between; margin-top: 2.5rem; padding-top: 0.6rem; border-top: 1px solid var(--bh-line);
   font-size: 0.65rem; letter-spacing: 0.16em; color: var(--bh-grey); text-transform: uppercase; }
@@ -159,3 +195,52 @@ def render_steps(mode: str, current: int) -> None:
 
 def render_footer() -> None:
     st.markdown(FOOTER, unsafe_allow_html=True)
+
+
+def render_code(code: str, highlight: Iterable[int] = (), title: str = "", added: Iterable[int] = (), removed: Iterable[int] = ()) -> None:
+    """Code with line numbers. `highlight` marks flagged lines; `added`/`removed` mark patch changes."""
+    hl, add, rem = set(highlight), set(added), set(removed)
+    rows = []
+    for number, text in enumerate(code.splitlines() or [""], start=1):
+        cls = "hl" if number in hl else "add" if number in add else "del" if number in rem else ""
+        rows.append(f'<tr class="{cls}"><td class="n">{number}</td><td>{html.escape(text) or " "}</td></tr>')
+    head = f'<div class="bh-code-title">{html.escape(title)}</div>' if title else ""
+    st.markdown(f'<div class="bh-code">{head}<table>{"".join(rows)}</table></div>', unsafe_allow_html=True)
+
+
+def render_next(text: str) -> None:
+    st.markdown(f'<div class="bh-next"><b>What\'s next</b><span>{html.escape(text)}</span></div>', unsafe_allow_html=True)
+
+
+@contextmanager
+def loading(text: str) -> Iterator[None]:
+    """Show the chrome loader while the block runs."""
+    slot = st.empty()
+    slot.markdown(f'<div class="bh-loader"><div class="bh-loader-text">{html.escape(text)}</div><div class="bh-track"></div></div>', unsafe_allow_html=True)
+    try:
+        yield
+    finally:
+        slot.empty()
+
+
+def changed_lines(original: str, revised: str) -> tuple:
+    """(removed line numbers in original, added line numbers in revised) for highlighting a patch."""
+    import difflib
+
+    removed, added = [], []
+    a, b = original.splitlines(), revised.splitlines()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed.extend(range(i1 + 1, i2 + 1))
+        if tag in ("replace", "insert"):
+            added.extend(range(j1 + 1, j2 + 1))
+    return removed, added
+
+
+def render_edit(removed: list, added: list) -> None:
+    """One patch edit: removed lines struck through, added lines highlighted, in grey tones."""
+    rows = [f'<tr class="del"><td class="n"></td><td>{html.escape(t) or " "}</td></tr>' for t in removed]
+    rows += [f'<tr class="add"><td class="n"></td><td>{html.escape(t) or " "}</td></tr>' for t in added]
+    if not rows:
+        rows = ['<tr><td class="n"></td><td>(no change)</td></tr>']
+    st.markdown(f'<div class="bh-code"><table>{"".join(rows)}</table></div>', unsafe_allow_html=True)

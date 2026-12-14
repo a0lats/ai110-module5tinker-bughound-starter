@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 import hints
 import test_generator
-from theme import apply_theme, render_footer, render_header, render_steps
+from theme import apply_theme, changed_lines, loading, render_code, render_edit, render_footer, render_header, render_next, render_steps
 from history import HistoryStore
 from llm_client import GeminiClient
 from workflow import DEVELOPER, LEARNING, Workflow
@@ -144,7 +144,7 @@ if st.button("Analyze", type="primary", use_container_width=True):
         st.error("Gemini is selected, but no API key is available.")
     else:
         reset_results()
-        with st.spinner("BugHound is sniffing around..."):
+        with loading("BugHound is sniffing around"):
             st.session_state["result"] = wf.start(code_input, mode)
 
 result = st.session_state.get("result")
@@ -173,6 +173,28 @@ else:
         stage = 4
 render_steps(mode, stage)
 
+NEXT_STEP = {
+    LEARNING: [
+        "Read the analysis below.",
+        "Read the explanation, then press Start guided debugging when you're ready.",
+        "Use a hint or answer the question, then try your own fix at the bottom.",
+        "Some things are still open. Check the feedback, take another hint, and try again.",
+        "You fixed it. Review your version in the history, or pick another issue.",
+    ],
+    DEVELOPER: [
+        "Read the analysis below.",
+        "Review the issues, then press Propose targeted patch.",
+        "Check each edit and its reason, then generate tests.",
+        "Review the tests, then press Run tests and assess.",
+        "Read the scores and approve or reject the patch.",
+    ],
+}
+if issues:
+    if mode == DEVELOPER and st.session_state.get("decision_done"):
+        render_next(f"Patch {st.session_state['decision_done']}. Compare or restore versions in the history.")
+    else:
+        render_next(NEXT_STEP[mode][stage])
+
 if any("API Error" in log.get("message", "") for log in result["logs"]):
     st.warning("⚠️ The Gemini request failed, so BugHound used its offline rules instead.")
 
@@ -186,16 +208,18 @@ def issue_label(i: int) -> str:
     return f"{SEVERITY_ICON.get(issue['severity'], '◇◇◇')} {result['explanations'][i]['title']} ({line})"
 
 
-def render_explanation(i: int) -> None:
+def render_explanation(i: int, show_code: bool = True) -> None:
     e = result["explanations"][i]
     conf = result["issue_confidence"][i]
     cols = st.columns([1, 1, 2])
     cols[0].metric("Severity", e["severity"])
     cols[1].metric("Issue confidence", f"{conf['score']}%")
     cols[2].caption("Why this confidence: " + " ".join(conf["reasons"]))
-    st.markdown(f"**Where:** {e['location']}")
-    if issues[i].get("evidence"):
-        st.code(issues[i]["evidence"], language="python")
+    if show_code:
+        line = issues[i].get("line")
+        render_code(code, [line] if line else [], title=e["location"])
+    else:
+        st.markdown(f"**Where:** {e['location']}")
     st.markdown(f"**What's wrong:** {e['what']}")
     st.markdown(f"**Why it happens:** {e['why']}")
     st.markdown(f"**If left unresolved:** {e['consequences']}")
@@ -243,7 +267,8 @@ if mode == LEARNING and issues:
         selected = st.radio("Pick an issue to work on", list(range(len(issues))), format_func=issue_label, key="selected")
     with right:
         st.subheader("Explanation")
-        render_explanation(selected)
+        with st.expander("Explanation details", expanded=stage <= 1):
+            render_explanation(selected)
 
     st.divider()
     st.subheader("Guided debugging")
@@ -282,8 +307,9 @@ if mode == LEARNING and issues:
                 solution = guide["solution"]
                 st.markdown("**Full explanation and solution**")
                 st.write(solution["explanation"])
-                if solution.get("diff"):
-                    st.code(solution["diff"], language="diff")
+                if solution.get("patched_code") and solution["patched_code"] != code:
+                    _, added_sol = changed_lines(code, solution["patched_code"])
+                    render_code(solution["patched_code"], added=added_sol, title="Suggested correction · changed lines highlighted")
                 for item in solution.get("unpatched", []):
                     st.info(f"No automatic code for this one: {item['reason']}")
 
@@ -326,7 +352,7 @@ if mode == LEARNING and issues:
         attempt = st.text_area("Edit the code and check it", value=code, height=200, key="attempt_code")
         a_col, b_col = st.columns([1, 1])
         if a_col.button("Check my fix", type="primary"):
-            with st.spinner("Running your version in the sandbox..."):
+            with loading("Running your version in the sandbox"):
                 st.session_state["attempt_eval"] = wf.submit_attempt(guide, attempt, session_id)
             st.rerun()
         if b_col.button("End guided session"):
@@ -354,14 +380,15 @@ if mode == LEARNING and issues:
 if mode == DEVELOPER and issues:
     st.divider()
     st.subheader("Detected issues")
+    render_code(code, [iss["line"] for iss in issues if iss.get("line")], title="Your code · flagged lines highlighted")
     for i in range(len(issues)):
-        with st.expander(issue_label(i), expanded=(i == 0)):
-            render_explanation(i)
+        with st.expander(issue_label(i), expanded=(i == 0 and stage <= 1)):
+            render_explanation(i, show_code=False)
 
     st.divider()
     st.subheader("Proposed patch")
     if st.button("Propose targeted patch", type="primary"):
-        with st.spinner("Building a minimal patch..."):
+        with loading("Building a minimal patch"):
             st.session_state["patch"] = wf.propose(code, issues, session_id)
             for key in ("tests", "validation", "decision_done"):
                 st.session_state.pop(key, None)
@@ -376,22 +403,26 @@ if mode == DEVELOPER and issues:
             st.warning(f"Flagged for review: {flag}")
         if not patch["edits"]:
             st.info("No automatic patch was produced.")
-        for k, edit in enumerate(patch["described"], start=1):
-            with st.container(border=True):
-                where = f"insert before line {edit['start']}" if edit["end"] < edit["start"] else f"lines {edit['start']}-{edit['end']}"
-                st.markdown(f"**Edit {k}** ({where}): {edit['reason']}")
-                diff_lines = [f"- {line}" for line in edit["removed"]] + [f"+ {line}" for line in edit["added"]]
-                st.code("\n".join(diff_lines) or "(no change)", language="diff")
+        with st.expander(f"Edit details ({len(patch['described'])} edits)", expanded=stage == 2):
+            for k, edit in enumerate(patch["described"], start=1):
+                with st.container(border=True):
+                    if edit["end"] < edit["start"]:
+                        where = f"insert before line {edit['start']}"
+                    elif edit["end"] == edit["start"]:
+                        where = f"line {edit['start']}"
+                    else:
+                        where = f"lines {edit['start']}-{edit['end']}"
+                    st.markdown(f"**Edit {k}** ({where}): {edit['reason']}")
+                    render_edit(edit["removed"], edit["added"])
         for item in patch["unpatched"]:
             st.info(f"Needs a human decision ({item['issue'].get('type')}, line {item['issue'].get('line')}): {item['reason']}")
         if patch["edits"]:
+            removed_lines, added_lines = changed_lines(code, patch["patched_code"])
             c1, c2 = st.columns(2)
             with c1:
-                st.markdown("**Before**")
-                st.code(code, language="python")
+                render_code(code, removed=removed_lines, title="Before · removed lines struck through")
             with c2:
-                st.markdown("**After**")
-                st.code(patch["patched_code"], language="python")
+                render_code(patch["patched_code"], added=added_lines, title="After · added lines highlighted")
 
             st.divider()
             st.subheader("Tests")
@@ -403,13 +434,13 @@ if mode == DEVELOPER and issues:
             if gen:
                 for note in gen["notes"]:
                     st.caption(note)
-                st.write(f"{len(gen['tests'])} test(s) generated. Review them before running:")
-                for t in gen["tests"]:
-                    st.markdown(f"- `{t['function']}({', '.join(repr(a) for a in t['args'])})` · {t['category']} · {t['explanation']}")
+                with st.expander(f"{len(gen['tests'])} test(s) generated. Review them before running", expanded=stage == 3):
+                    for t in gen["tests"]:
+                        st.markdown(f"- `{t['function']}({', '.join(repr(a) for a in t['args'])})` · {t['category']} · {t['explanation']}")
 
             run_label = "Run tests and assess" if gen else "Assess without tests"
             if st.button(run_label, type="primary"):
-                with st.spinner("Running tests in the sandbox..."):
+                with loading("Running tests in the sandbox"):
                     validation = wf.validate(code, issues, patch, gen["tests"] if gen else None)
                     st.session_state["validation"] = validation
                     if session_id:
