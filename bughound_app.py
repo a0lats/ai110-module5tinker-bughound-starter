@@ -1,36 +1,31 @@
 import os
-import difflib
+
 import streamlit as st
 from dotenv import load_dotenv
 
-from bughound_agent import BugHoundAgent
-from llm_client import GeminiClient, MockClient
+import hints
+import test_generator
+from history import HistoryStore
+from llm_client import GeminiClient
+from workflow import DEVELOPER, LEARNING, Workflow
 
 # ----------------------------
 # App setup
 # ----------------------------
 st.set_page_config(page_title="BugHound", page_icon="🐶", layout="wide")
 st.title("🐶 BugHound")
-st.caption("A tiny agent that analyzes code, proposes a fix, and runs simple reliability checks.")
+st.caption("Teaches you to solve bugs, and fixes them safely when you need it to.")
 
-# Load environment variables from .env if present
 load_dotenv()
 
-# ----------------------------
-# Helpers
-# ----------------------------
 SAMPLE_SNIPPETS = {
-    "print_spam.py": """def greet(name):
-    print("Hello", name)
-    print("Welcome!")
-    return True
+    "average.py (division)": """def average(nums):
+    total = sum(nums)
+    return total / len(nums)
 """,
-    "flaky_try_except.py": """def load_data(path):
-    try:
-        data = open(path).read()
-    except:
-        return None
-    return data
+    "shopping_cart.py (shared default)": """def add_item(item, cart=[]):
+    cart.append(item)
+    return cart
 """,
     "mixed_issues.py": """# TODO: replace with real implementation
 def compute(x, y):
@@ -40,6 +35,19 @@ def compute(x, y):
     except:
         return 0
 """,
+    "find_user.py (None check)": """def find_user(users, name):
+    for user in users:
+        if user.get("name") == name:
+            return user
+    result = None
+    if result == None:
+        return "not found"
+""",
+    "print_spam.py": """def greet(name):
+    print("Hello", name)
+    print("Welcome!")
+    return True
+""",
     "cleanish.py": """import logging
 
 def add(a, b):
@@ -48,24 +56,19 @@ def add(a, b):
 """,
 }
 
-
-def render_diff(original: str, revised: str) -> str:
-    """Return a unified diff string."""
-    diff_lines = difflib.unified_diff(
-        original.splitlines(),
-        revised.splitlines(),
-        fromfile="original",
-        tofile="fixed",
-        lineterm="",
-    )
-    return "\n".join(diff_lines)
+SEVERITY_ICON = {"High": "🔴", "Medium": "🟠", "Low": "🟡"}
+STATUS_ICON = {"pass": "✅", "fail": "❌", "observed": "👀", "error": "⚠️"}
 
 
-def require_code_input(code: str) -> bool:
-    if not code.strip():
-        st.warning("Paste some code or load a sample snippet to begin.")
-        return False
-    return True
+@st.cache_resource
+def get_history() -> HistoryStore:
+    return HistoryStore()
+
+
+def reset_results() -> None:
+    for key in ("result", "selected", "guide", "more", "attempt_eval", "patch", "tests", "validation",
+                "decision_done", "prediction", "learn_tests", "answer_feedback"):
+        st.session_state.pop(key, None)
 
 
 # ----------------------------
@@ -73,190 +76,391 @@ def require_code_input(code: str) -> bool:
 # ----------------------------
 st.sidebar.header("Settings")
 
-mode = st.sidebar.selectbox(
-    "Model mode",
-    [
-        "Heuristic only (no API)",
-        "Gemini (requires API key)",
-    ],
-    help="Heuristic mode runs fully offline. Gemini mode calls the Gemini API for analysis and fix proposal.",
+mode_label = st.sidebar.radio(
+    "Mode",
+    ["Learning Mode", "Developer Mode"],
+    help="Learning Mode guides you to fix the bug yourself. Developer Mode proposes, tests and applies patches.",
 )
+mode = LEARNING if mode_label == "Learning Mode" else DEVELOPER
+if st.session_state.get("mode") != mode:
+    st.session_state["mode"] = mode
+    reset_results()
 
-# [cite_start]UPDATED: Added a warning for free-tier users to manage expectations regarding API limits. [cite: 176, 192]
-if mode == "Gemini (requires API key)":
-    st.sidebar.warning("⚠️ Gemini Free Tier: You have a limit of ~20 requests. Use Heuristic mode for initial testing to save your quota.")
+engine = st.sidebar.selectbox(
+    "Analysis engine",
+    ["Offline rules (no API)", "Gemini (requires API key)"],
+    help="Offline rules run fully on your machine. Gemini adds AI analysis, and BugHound falls back to offline rules if it fails.",
+)
+if engine == "Gemini (requires API key)":
+    st.sidebar.warning("⚠️ Gemini Free Tier: about 20 requests. Use offline rules for practice to save your quota.")
 
 model_name = st.sidebar.selectbox(
     "Gemini model",
     ["gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-pro"],
-    disabled=(mode != "Gemini (requires API key)"),
+    disabled=(engine != "Gemini (requires API key)"),
 )
-
 temperature = st.sidebar.slider(
-    "Temperature",
-    min_value=0.0,
-    max_value=1.0,
-    value=0.2,
-    step=0.1,
-    disabled=(mode != "Gemini (requires API key)"),
+    "Temperature", min_value=0.0, max_value=1.0, value=0.2, step=0.1,
+    disabled=(engine != "Gemini (requires API key)"),
     help="Lower values tend to be more consistent. Higher values tend to be more creative.",
 )
 
 st.sidebar.divider()
+sample_choice = st.sidebar.selectbox("Load a sample snippet", ["(none)"] + list(SAMPLE_SNIPPETS.keys()))
+show_debug = st.sidebar.checkbox("Show agent trace", value=False)
 
-sample_choice = st.sidebar.selectbox(
-    "Load a sample snippet",
-    ["(none)"] + list(SAMPLE_SNIPPETS.keys()),
-)
-
-show_debug = st.sidebar.checkbox("Show debug details", value=False)
-
-# ----------------------------
-# Choose client
-# ----------------------------
 client = None
-client_status = ""
-
-if mode == "Heuristic only (no API)":
-    # No client means the agent uses its offline rules for BOTH analysis and fixing.
-    # (MockClient is kept for tests that simulate a malformed AI response.)
-    client = None
-    client_status = "Offline mode: using built-in rules. No network calls."
+if engine == "Offline rules (no API)":
+    st.sidebar.info("Offline mode: built-in rules, no network calls.")
 else:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        client = None
-        client_status = "Missing GEMINI_API_KEY. Add it to your .env file to use Gemini mode."
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        st.sidebar.error("Missing GEMINI_API_KEY. Add it to your .env file to use Gemini.")
     else:
         client = GeminiClient(model_name=model_name, temperature=temperature)
-        client_status = "Gemini client ready."
+        st.sidebar.info("Gemini ready, with offline fallback.")
 
-st.sidebar.info(client_status)
+history = get_history()
+wf = Workflow(client=client, history=history)
 
 # ----------------------------
-# Main input
+# Code input
 # ----------------------------
-col_left, col_right = st.columns([1, 1])
+if sample_choice != "(none)" and st.session_state.get("loaded_sample") != sample_choice:
+    st.session_state["code_input"] = SAMPLE_SNIPPETS[sample_choice]
+    st.session_state["loaded_sample"] = sample_choice
+    reset_results()
 
-with col_left:
-    st.subheader("Input code")
-    if sample_choice != "(none)":
-        default_code = SAMPLE_SNIPPETS[sample_choice]
+st.subheader("Your code")
+code_input = st.text_area(
+    "Paste a Python snippet", key="code_input", height=220,
+    placeholder="Paste code here...", label_visibility="collapsed",
+)
+if st.button("Analyze", type="primary", use_container_width=True):
+    if not code_input.strip():
+        st.warning("Paste some code or load a sample snippet to begin.")
+    elif engine == "Gemini (requires API key)" and client is None:
+        st.error("Gemini is selected, but no API key is available.")
     else:
-        default_code = st.session_state.get("code_input", "")
+        reset_results()
+        with st.spinner("BugHound is sniffing around..."):
+            st.session_state["result"] = wf.start(code_input, mode)
 
-    code_input = st.text_area(
-        "Paste a Python snippet",
-        value=default_code,
-        height=320,
-        placeholder="Paste code here...",
-        label_visibility="collapsed",
-    )
-    st.session_state["code_input"] = code_input
+result = st.session_state.get("result")
+if not result:
+    st.info("Paste code (or load a sample) and press Analyze. Nothing is changed until you decide.")
+    st.stop()
 
-    run_button = st.button("Run BugHound", type="primary", use_container_width=True)
+code = result["code"]
+issues = result["issues"]
+session_id = result["session_id"]
 
-with col_right:
-    st.subheader("Outputs")
-    st.write("Run the workflow to see issues, a proposed fix, and a risk report.")
+if any("API Error" in log.get("message", "") for log in result["logs"]):
+    st.warning("⚠️ The Gemini request failed, so BugHound used its offline rules instead.")
 
-# ----------------------------
-# Run workflow
-# ----------------------------
-if run_button:
-    if not require_code_input(code_input):
-        st.stop()
+if not issues:
+    st.success("No issues detected. Remember: no issues found is not the same as proof the code is correct.")
 
-    if mode == "Gemini (requires API key)" and client is None:
-        st.error("Gemini mode is selected, but no API key is available.")
-        st.stop()
 
-    agent = BugHoundAgent(client=client)
+def issue_label(i: int) -> str:
+    issue = issues[i]
+    line = f"line {issue['line']}" if issue.get("line") else "line ?"
+    return f"{SEVERITY_ICON.get(issue['severity'], '⚪')} {result['explanations'][i]['title']} ({line})"
 
-    with st.spinner("BugHound is sniffing around..."):
-        result = agent.run(code_input)
 
-    issues = result.get("issues", [])
-    fixed_code = result.get("fixed_code", "")
-    risk = result.get("risk", {})
-    logs = result.get("logs", [])
+def render_explanation(i: int) -> None:
+    e = result["explanations"][i]
+    conf = result["issue_confidence"][i]
+    cols = st.columns([1, 1, 2])
+    cols[0].metric("Severity", e["severity"])
+    cols[1].metric("Issue confidence", f"{conf['score']}%")
+    cols[2].caption("Why this confidence: " + " ".join(conf["reasons"]))
+    st.markdown(f"**Where:** {e['location']}")
+    if issues[i].get("evidence"):
+        st.code(issues[i]["evidence"], language="python")
+    st.markdown(f"**What's wrong:** {e['what']}")
+    st.markdown(f"**Why it happens:** {e['why']}")
+    st.markdown(f"**If left unresolved:** {e['consequences']}")
+    if e["concepts"]:
+        st.markdown("**Concepts:** " + ", ".join(e["concepts"]))
+    st.markdown(f"**A direction to explore:** {e['direction']}")
+    if e["source"] == "basic":
+        st.caption(f"Basic explanation only. {e.get('note', '')}")
+    more = st.session_state.setdefault("more", {})
+    if st.button("Explain this in more depth", key=f"more_{i}"):
+        more[i] = wf.explain_more(issues[i], code)
+    if i in more:
+        st.info(more[i]["text"])
 
-    # Layout for results
-    res_left, res_right = st.columns([1, 1])
 
-    with res_left:
+def render_test_rows(report: dict, show_original: bool = True) -> None:
+    if not report or not report.get("ran"):
+        st.caption("No tests were run.")
+        return
+    s = report["summary"]
+    st.markdown(f"**Results:** ✅ {s.get('pass', 0)} passed · ❌ {s.get('fail', 0)} failed · 👀 {s.get('observed', 0)} observed")
+    for err in report.get("errors", []):
+        st.error(err)
+    for row in report["rows"]:
+        title = f"{STATUS_ICON.get(row['status'], '')} {row['id']} `{row['call']}` ({row['category']})"
+        with st.expander(title, expanded=row["status"] == "fail"):
+            st.write(row["explanation"])
+            if show_original:
+                st.markdown(f"- **Original:** {row['original']}")
+            st.markdown(f"- **New version:** {row['proposed']}")
+            st.markdown(f"- **Verdict:** {row['why']}")
+            if row.get("reproduced_bug"):
+                st.caption("This test reproduced the bug in the original code.")
+    st.caption(report["disclaimer"])
+
+
+# ============================
+# LEARNING MODE
+# ============================
+if mode == LEARNING and issues:
+    st.divider()
+    left, right = st.columns([1, 2])
+    with left:
         st.subheader("Detected issues")
-        if not issues:
-            st.success("No issues detected by the current analyzer.")
-        else:
-            for i, issue in enumerate(issues, start=1):
-                issue_type = issue.get("type", "Issue")
-                severity = issue.get("severity", "Unknown")
-                msg = issue.get("msg", "").strip()
-
-                line = issue.get("line")
-                where = f" | line {line}" if line else ""
-                badge = f"{issue_type} | {severity}{where}"
-                st.markdown(f"**{i}. {badge}**")
-                if msg:
-                    st.write(msg)
-                if issue.get("evidence"):
-                    st.code(issue["evidence"], language="python")
-
-    with res_right:
-        st.subheader("Risk report")
-        if not risk:
-            st.info("No risk report was produced.")
-        else:
-            score = risk.get("score", None)
-            level = risk.get("level", "unknown")
-            should_autofix = risk.get("should_autofix", None)
-            reasons = risk.get("reasons", [])
-
-            top_cols = st.columns(3)
-            with top_cols[0]:
-                st.metric("Risk level", str(level).upper())
-            with top_cols[1]:
-                st.metric("Score", "-" if score is None else int(score))
-            with top_cols[2]:
-                st.metric("Auto-fix?", "-" if should_autofix is None else ("YES" if should_autofix else "NO"))
-
-            if reasons:
-                st.write("**Reasons:**")
-                for r in reasons:
-                    st.write(f"- {r}")
+        selected = st.radio("Pick an issue to work on", list(range(len(issues))), format_func=issue_label, key="selected")
+    with right:
+        st.subheader("Explanation")
+        render_explanation(selected)
 
     st.divider()
+    st.subheader("Guided debugging")
+    guide = st.session_state.get("guide")
+    if guide is not None and guide["issue"] is not issues[selected] and guide["issue"] != issues[selected]:
+        guide = None
+        st.session_state.pop("guide", None)
 
-    # [cite_start]UPDATED: Check if a fallback occurred due to API limits/errors and notify the user. [cite: 119, 128]
-    if any("API Error" in log.get("message", "") for log in logs):
-        st.warning("⚠️ API Request Failed: BugHound hit a limit or network error and used heuristic rules instead.")
-
-    st.subheader("Proposed fix")
-    if not fixed_code.strip():
-        st.warning("No fix was produced. This can happen if the agent refused or had parsing errors.")
+    if guide is None:
+        st.write("Work through this bug yourself with hints, questions and tests. The answer stays hidden until you ask for it.")
+        if st.button("Start guided debugging", type="primary"):
+            st.session_state["guide"] = wf.start_guide(issues[selected], code)
+            st.session_state.pop("attempt_eval", None)
+            st.rerun()
     else:
-        fix_cols = st.columns([1, 1])
+        plan = guide["plan"]
+        if plan["source"] == "unavailable":
+            st.warning(plan["note"])
+        hint_col, ask_col = st.columns(2)
+        with hint_col:
+            st.markdown(f"**Hints** (level {guide['level']} of 5)")
+            for hint in guide["shown"]:
+                with st.container(border=True):
+                    st.caption(f"Level {hint['level']}: {hint['name']}")
+                    st.write(hint["text"])
+            can_hint = guide["level"] < hints.MAX_GUIDED_LEVEL and plan["hints"]
+            if st.button("Next hint", disabled=not can_hint):
+                hints.next_hint(guide)
+                st.rerun()
+            if not guide["solution_revealed"]:
+                sure = st.checkbox("I want to see the full solution (level 5)")
+                if st.button("Show full solution", disabled=not sure):
+                    hints.reveal_solution(guide, True, wf.build_solution(guide["issue"], code))
+                    st.rerun()
+            else:
+                solution = guide["solution"]
+                st.markdown("**Full explanation and solution**")
+                st.write(solution["explanation"])
+                if solution.get("diff"):
+                    st.code(solution["diff"], language="diff")
+                for item in solution.get("unpatched", []):
+                    st.info(f"No automatic code for this one: {item['reason']}")
 
-        with fix_cols[0]:
-            st.text_area("Fixed code", value=fixed_code, height=320)
+        with ask_col:
+            question = hints.current_question(guide)
+            if question:
+                st.markdown("**Think it through**")
+                st.write(question["q"])
+                answer = st.text_area("Your answer", key=f"answer_{len(guide['answers'])}", height=90)
+                if st.button("Submit answer"):
+                    st.session_state["answer_feedback"] = hints.evaluate_answer(guide, question, answer, client)
+                    st.rerun()
+                fb = st.session_state.get("answer_feedback")
+                if fb:
+                    icon = {"correct": "✅", "partially_correct": "🟨", "incorrect": "💭"}.get(fb["verdict"], "ℹ️")
+                    st.markdown(f"{icon} {fb['feedback']}")
+                    if fb.get("note"):
+                        st.caption(fb["note"])
 
-        with fix_cols[1]:
-            diff_text = render_diff(code_input, fixed_code)
-            st.text_area("Diff (unified)", value=diff_text, height=320)
+            st.markdown("**Predict a test**")
+            if "learn_tests" not in st.session_state:
+                st.session_state["learn_tests"] = test_generator.offline_tests(code, [guide["issue"]])
+            ltests = [t for t in st.session_state["learn_tests"] if t["kind"] in ("issue", "regression", "repeat")]
+            if not ltests:
+                st.caption("No testable functions were found for predictions.")
+            else:
+                pick = st.selectbox("Choose a call", list(range(len(ltests))),
+                                    format_func=lambda k: f"{ltests[k]['function']}({', '.join(repr(a) for a in ltests[k]['args'])})")
+                guess = st.radio("What will the ORIGINAL code do?", ["Return a value", "Raise an error"], horizontal=True, key=f"guess_{pick}")
+                if st.button("Reveal result"):
+                    outcome = test_generator.run_single(code, ltests[pick])
+                    right = (guess == "Return a value") == outcome["ok"]
+                    st.session_state["prediction"] = {"right": right, "outcome": outcome["outcome"], "why": ltests[pick]["explanation"]}
+                pred = st.session_state.get("prediction")
+                if pred:
+                    st.markdown(("✅ Good prediction. " if pred["right"] else "💭 Not what happened. ") + f"It {pred['outcome']}.")
+                    st.caption(pred["why"])
+
+        st.markdown("**Try your own fix**")
+        attempt = st.text_area("Edit the code and check it", value=code, height=200, key="attempt_code")
+        a_col, b_col = st.columns([1, 1])
+        if a_col.button("Check my fix", type="primary"):
+            with st.spinner("Running your version in the sandbox..."):
+                st.session_state["attempt_eval"] = wf.submit_attempt(guide, attempt, session_id)
+        if b_col.button("End guided session"):
+            st.session_state.pop("guide", None)
+            st.session_state.pop("attempt_eval", None)
+            st.rerun()
+        ev = st.session_state.get("attempt_eval")
+        if ev:
+            (st.success if ev["resolved"] else st.info)(ev["feedback"])
+            for item in ev["got_right"]:
+                st.markdown(f"- ✅ {item}")
+            for item in ev["remaining"]:
+                st.markdown(f"- 🔧 {item}")
+            if ev.get("confidence"):
+                st.caption(f"Fix confidence: {ev['confidence']['score']}%. " + " ".join(ev["confidence"]["reasons"]))
+            if ev.get("tests"):
+                with st.expander("Test details"):
+                    render_test_rows(ev["tests"])
+            if not ev["resolved"] and guide["level"] < hints.MAX_GUIDED_LEVEL:
+                st.caption("Stuck? Ask for the next hint above.")
+
+# ============================
+# DEVELOPER MODE
+# ============================
+if mode == DEVELOPER and issues:
+    st.divider()
+    st.subheader("Detected issues")
+    for i in range(len(issues)):
+        with st.expander(issue_label(i), expanded=(i == 0)):
+            render_explanation(i)
 
     st.divider()
+    st.subheader("Proposed patch")
+    if st.button("Propose targeted patch", type="primary"):
+        with st.spinner("Building a minimal patch..."):
+            st.session_state["patch"] = wf.propose(code, issues, session_id)
+            for key in ("tests", "validation", "decision_done"):
+                st.session_state.pop(key, None)
 
+    patch = st.session_state.get("patch")
+    if patch:
+        st.caption(f"Source: {patch['source']}")
+        for note in patch["notes"]:
+            st.caption(note)
+        for flag in patch["flags"]:
+            st.warning(f"Flagged for review: {flag}")
+        if not patch["edits"]:
+            st.info("No automatic patch was produced.")
+        for k, edit in enumerate(patch["described"], start=1):
+            with st.container(border=True):
+                where = f"insert before line {edit['start']}" if edit["end"] < edit["start"] else f"lines {edit['start']}-{edit['end']}"
+                st.markdown(f"**Edit {k}** ({where}): {edit['reason']}")
+                diff_lines = [f"- {line}" for line in edit["removed"]] + [f"+ {line}" for line in edit["added"]]
+                st.code("\n".join(diff_lines) or "(no change)", language="diff")
+        for item in patch["unpatched"]:
+            st.info(f"Needs a human decision ({item['issue'].get('type')}, line {item['issue'].get('line')}): {item['reason']}")
+        if patch["edits"]:
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("**Before**")
+                st.code(code, language="python")
+            with c2:
+                st.markdown("**After**")
+                st.code(patch["patched_code"], language="python")
+
+            st.divider()
+            st.subheader("Tests")
+            if st.button("Generate tests"):
+                st.session_state["tests"] = wf.generate_tests(code, issues)
+                st.session_state.pop("validation", None)
+            gen = st.session_state.get("tests")
+            if gen:
+                for note in gen["notes"]:
+                    st.caption(note)
+                st.write(f"{len(gen['tests'])} test(s) generated. Review them before running:")
+                for t in gen["tests"]:
+                    st.markdown(f"- `{t['function']}({', '.join(repr(a) for a in t['args'])})` · {t['category']} · {t['explanation']}")
+
+            run_label = "Run tests and assess" if gen else "Assess without tests"
+            if st.button(run_label, type="primary"):
+                with st.spinner("Running tests in the sandbox..."):
+                    validation = wf.validate(code, issues, patch, gen["tests"] if gen else None)
+                    st.session_state["validation"] = validation
+                    if session_id:
+                        wf.record_proposal(session_id, patch, validation)
+
+            validation = st.session_state.get("validation")
+            if validation:
+                if validation.get("tests"):
+                    render_test_rows(validation["tests"])
+                st.divider()
+                st.subheader("Assessment")
+                risk, fix = validation["risk"], validation["fix_confidence"]
+                m = st.columns(4)
+                m[0].metric("Risk level", str(risk["level"]).upper())
+                m[1].metric("Risk score", risk["score"])
+                m[2].metric("Issue confidence", f"{min(validation['issue_scores'])}%" if validation["issue_scores"] else "-")
+                m[3].metric("Fix confidence", f"{fix['score']}%")
+                st.markdown(f"**Explanation:** {validation['summary']}")
+                with st.expander("Why these scores"):
+                    st.markdown("**Risk** (danger of applying the change):")
+                    for r in risk["reasons"]:
+                        st.markdown(f"- {r}")
+                    st.markdown("**Fix confidence** (how well the evidence supports the fix):")
+                    for r in fix["reasons"]:
+                        st.markdown(f"- {r}")
+                    st.caption("Confidence never decides auto-fixing. That stays with the risk policy.")
+
+                decision_style = {"auto_ok": st.success, "review": st.warning, "no_fix": st.info}
+                decision_style.get(validation["decision"], st.info)(validation["decision_reason"])
+
+                if session_id and not st.session_state.get("decision_done"):
+                    reason = st.text_input("Reason for your decision (optional)")
+                    d1, d2 = st.columns(2)
+                    if d1.button("✅ Approve and apply", type="primary"):
+                        wf.decide(session_id, patch, validation, approve=True, reason=reason)
+                        st.session_state["decision_done"] = "applied"
+                        st.rerun()
+                    if d2.button("✖️ Reject"):
+                        wf.decide(session_id, patch, validation, approve=False, reason=reason)
+                        st.session_state["decision_done"] = "rejected"
+                        st.rerun()
+                elif st.session_state.get("decision_done"):
+                    st.success(f"Recorded: patch {st.session_state['decision_done']}. See the history below.")
+
+# ============================
+# HISTORY (both modes)
+# ============================
+if session_id:
+    st.divider()
+    st.subheader("Version history")
+    versions = history.list_versions(session_id)
+    current = history.current_version(session_id)
+    st.caption(f"Current code is version {current['number']} ({current['kind']}). The original (version 1) is never overwritten.")
+    for v in versions:
+        who = {"user": "you", "ai": "BugHound", "system": "system"}[v["author"]]
+        extra = f" · reason: {v['decision_reason']}" if v.get("decision_reason") else ""
+        st.markdown(f"**v{v['number']}** · {v['kind']} · by {who} · {v['created_at']} · {v['description']}{extra}")
+    if len(versions) >= 2:
+        numbers = [v["number"] for v in versions]
+        h1, h2, h3 = st.columns(3)
+        a = h1.selectbox("Compare version", numbers, index=0)
+        b = h2.selectbox("with version", numbers, index=len(numbers) - 1)
+        if a != b:
+            st.code(history.compare(session_id, a, b) or "(identical)", language="diff")
+        restore_to = h3.selectbox("Restore version", numbers, index=0)
+        if h3.button("Restore"):
+            history.restore(session_id, restore_to)
+            st.rerun()
+    with st.expander("View current code"):
+        st.code(current["code"], language="python")
+
+if show_debug:
+    st.divider()
     st.subheader("Agent trace")
-    if not logs:
-        st.info("No trace logs were produced.")
-    else:
-        for entry in logs:
-            step = entry.get("step", "LOG")
-            message = entry.get("message", "")
-            st.write(f"**{step}:** {message}")
-
-    if show_debug:
-        st.divider()
-        st.subheader("Debug payload")
-        st.json(result)
+    for entry in result["logs"] + wf.logs:
+        st.write(f"**{entry['step']}:** {entry['message']}")

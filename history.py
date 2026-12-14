@@ -22,7 +22,9 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bughound_history.db")
+DEFAULT_DB = os.environ.get(
+    "BUGHOUND_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bughound_history.db")
+)
 KINDS = ("original", "attempt", "ai_patch", "applied", "rejected", "restored")
 CURRENT_KINDS = ("original", "attempt", "applied", "restored")  # states that can be "the current code"
 
@@ -66,7 +68,8 @@ def _load(value: Optional[str]) -> Any:
 
 
 class HistoryStore:
-    def __init__(self, path: str = DEFAULT_DB):
+    def __init__(self, path: str = ""):
+        path = path or os.environ.get("BUGHOUND_DB") or DEFAULT_DB
         self.path = path
         if path != ":memory:":
             os.makedirs(os.path.dirname(path), exist_ok=True)

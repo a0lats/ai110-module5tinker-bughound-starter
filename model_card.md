@@ -81,3 +81,31 @@ Scenario: any fix where the risk score falls below the auto-fix threshold — fo
 ## 8) Improvement idea
 
 Risk scoring currently weighs almost entirely on issue count and severity, not on the actual quality of the proposed fix. Two fixes addressing the same issues could get the same risk score even if one fix is minimal and precise and the other is sloppy or overly broad. A low-complexity improvement: have the risk assessor check whether a bare `except:` was replaced with a *named* exception type (like Gemini did in testing) versus a generic `except Exception:`, and give a small score bonus for more targeted, specific fixes. This would make risk assessment more sensitive to how well a fix actually addresses the problem, not just how many problems were flagged.
+
+---
+
+## 9) Version 2: Learning Mode and Developer Mode
+
+BugHound was extended from a code fixer into a debugging tutor with a safer repair path. Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+**What changed**
+- **Learning Mode (default):** explains issues before any change, gives 5 progressive hint levels (the solution only on explicit request), asks questions, lets the learner predict test results, and evaluates the learner's own fix.
+- **Developer Mode:** targeted line-level patches applied by BugHound's own code, sandboxed generated tests, a confidence score kept separate from risk, approve/reject, and SQLite history with rollback.
+- **Offline mode:** 7 new rules built on Python's `ast` module (possible division by zero, mutable defaults, `== None`, unreachable code, swallowed exceptions, shadowed built-ins, files opened without `with`) plus a syntax check, each with explanations, hints and questions.
+
+**Bugs fixed along the way**
+- Gemini errors were swallowed by the client, so the "API failed" warning never appeared. The client now raises, and the agent logs and falls back.
+- Offline mode passed a MockClient, so the agent took the AI path and returned a placeholder instead of the real heuristic fix (the risk score of 0 in section 3). Offline mode now uses no client.
+- Issues had no line numbers; every issue now has a validated line and evidence.
+
+**Reliability rules added**
+- Every AI response is validated against a schema before use; bad output falls back cleanly.
+- AI-generated tests are data, never code. User code runs in a separate, resource-limited process.
+- Confidence is a documented point formula with reasons, capped at 99, and never decides auto-fixing.
+- Auto-fix keeps the original policy (low risk, score 90+) and is additionally blocked when any test fails.
+
+**Known limitations**
+- The subprocess sandbox is not a full security boundary, especially on Windows.
+- Offline answer feedback uses a concept checklist, so unusual but correct wording can be missed.
+- Offline tests check behavior (same as original, no crash on the bug input), not the intended correct value.
+- Some issues (TODOs, unreachable code, renames) need a human decision, so no automatic patch is offered for them.
