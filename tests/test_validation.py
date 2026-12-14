@@ -103,3 +103,14 @@ def test_confidence_is_independent_and_explained():
     assert validated["validated"] and validated["score"] > unvalidated["score"]
     assert confidence.fix_confidence(ORIG, ORIG, [issue], analyze)["score"] == 0
     assert confidence.fix_confidence(ORIG, "def avg(:\n", [issue], analyze)["score"] <= 5
+
+
+def test_rename_touches_only_real_uses_in_scope():
+    code = "def total(list):\n    s = 'list'  # list\n    return sum(list), obj.list\n\nkeep = 1\n"
+    patch = patcher.propose_patch(code, analyze(code))
+    assert patch["patched_code"] == "def total(items):\n    s = 'list'  # list\n    return sum(items), obj.list\n\nkeep = 1\n"
+    assert "Rename `list` to `items`" in patch["described"][0]["reason"]
+
+
+def test_rename_suggestion_avoids_existing_names():
+    assert patcher.suggest_name("list", "items = 1\nitems2 = 2") == "items3"

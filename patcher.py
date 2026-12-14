@@ -231,12 +231,74 @@ def _gen_zero_division(code: str, issue: Dict[str, Any], index: int) -> Optional
              "issue_index": index}]
 
 
+RENAME_SUGGESTIONS = {
+    "list": "items", "dict": "mapping", "str": "text", "int": "number", "float": "value",
+    "set": "unique_items", "tuple": "pair", "sum": "total", "max": "largest", "min": "smallest",
+    "len": "length", "id": "item_id", "type": "kind", "input": "user_input", "open": "is_open",
+    "filter": "criteria", "map": "lookup", "range": "span", "sorted": "ordered", "any": "has_any", "all": "every",
+}
+
+
+def suggest_name(name: str, code: str) -> str:
+    """A descriptive replacement that is not already used anywhere in the code."""
+    candidate = RENAME_SUGGESTIONS.get(name, f"{name}_value")
+    taken = set(re.findall(r"\b\w+\b", code))
+    base, n = candidate, 2
+    while candidate in taken:
+        candidate = f"{base}{n}"
+        n += 1
+    return candidate
+
+
+def _gen_shadowed(code: str, issue: Dict[str, Any], index: int) -> Optional[List[Dict[str, Any]]]:
+    """
+    Rename a variable that hides a built-in, everywhere it is used in its scope.
+    Uses exact column positions from the parser, so strings, comments and
+    attributes like `obj.list` are never touched.
+    """
+    match = re.search(r"`(\w+)`", str(issue.get("msg", "")))
+    line = issue.get("line")
+    if not match or not line:
+        return None
+    name = match.group(1)
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    scope: ast.AST = tree
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= line <= getattr(node, "end_lineno", node.lineno):
+            if scope is tree or node.lineno >= scope.lineno:
+                scope = node
+    new_name = suggest_name(name, code)
+    lines = code.splitlines()
+    spots: Dict[int, List[Tuple[int, int]]] = {}
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Name) and node.id == name:
+            spots.setdefault(node.lineno, []).append((node.col_offset, node.end_col_offset))
+        elif isinstance(node, ast.arg) and node.arg == name:
+            spots.setdefault(node.lineno, []).append((node.col_offset, node.col_offset + len(name)))
+    if not spots:
+        return None
+    used_on = ", ".join(str(n) for n in sorted(spots))
+    edits = []
+    for lineno, ranges in sorted(spots.items()):
+        raw = lines[lineno - 1].encode("utf-8")  # parser columns count bytes
+        for start, end in sorted(ranges, reverse=True):
+            raw = raw[:start] + new_name.encode("utf-8") + raw[end:]
+        edits.append({"start": lineno, "end": lineno, "replacement": [raw.decode("utf-8")],
+                      "reason": f"Rename `{name}` to `{new_name}` so the built-in `{name}()` works again (used on lines {used_on}). Pick a different name if `{new_name}` doesn't fit.",
+                      "issue_index": index})
+    return edits
+
+
 GENERATORS: Dict[str, Callable[[str, Dict[str, Any], int], Optional[List[Dict[str, Any]]]]] = {
     "print_statement": _gen_print,
     "bare_except": _gen_bare_except,
     "none_comparison": _gen_none_comparison,
     "mutable_default": _gen_mutable_default,
     "possible_zero_division": _gen_zero_division,
+    "shadowed_builtin": _gen_shadowed,
 }
 
 
@@ -251,6 +313,10 @@ def offline_patch(code: str, issues: List[Dict[str, Any]]) -> Tuple[List[Dict[st
         if rid == "print_statement" and used_print:
             continue
         produced = generator(code, issue, index) if generator else None
+        if produced and rid == "shadowed_builtin" and any(e["start"] == p["start"] and e["end"] >= e["start"] for e in edits for p in produced):
+            # Two renames on the same line would overlap; apply this one after the first is reviewed.
+            unpatched.append({"issue_index": index, "issue": issue, "reason": "Rename this after applying the first rename, since both touch the same line."})
+            continue
         if produced:
             edits.extend(produced)
             used_print = used_print or rid == "print_statement"

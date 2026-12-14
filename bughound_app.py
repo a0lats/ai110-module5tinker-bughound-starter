@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 
 import hints
 import test_generator
+from theme import apply_theme, render_footer, render_header
 from history import HistoryStore
 from llm_client import GeminiClient
 from workflow import DEVELOPER, LEARNING, Workflow
@@ -13,8 +14,8 @@ from workflow import DEVELOPER, LEARNING, Workflow
 # App setup
 # ----------------------------
 st.set_page_config(page_title="BugHound", page_icon="🐶", layout="wide")
-st.title("🐶 BugHound")
-st.caption("Teaches you to solve bugs, and fixes them safely when you need it to.")
+apply_theme()
+render_header()
 
 load_dotenv()
 
@@ -56,8 +57,8 @@ def add(a, b):
 """,
 }
 
-SEVERITY_ICON = {"High": "🔴", "Medium": "🟠", "Low": "🟡"}
-STATUS_ICON = {"pass": "✅", "fail": "❌", "observed": "👀", "error": "⚠️"}
+SEVERITY_ICON = {"High": "◆◆◆", "Medium": "◆◆◇", "Low": "◆◇◇"}
+STATUS_ICON = {"pass": "✓", "fail": "✕", "observed": "◌", "error": "!"}
 
 
 @st.cache_resource
@@ -148,6 +149,7 @@ if st.button("Analyze", type="primary", use_container_width=True):
 result = st.session_state.get("result")
 if not result:
     st.info("Paste code (or load a sample) and press Analyze. Nothing is changed until you decide.")
+    render_footer()
     st.stop()
 
 code = result["code"]
@@ -164,7 +166,7 @@ if not issues:
 def issue_label(i: int) -> str:
     issue = issues[i]
     line = f"line {issue['line']}" if issue.get("line") else "line ?"
-    return f"{SEVERITY_ICON.get(issue['severity'], '⚪')} {result['explanations'][i]['title']} ({line})"
+    return f"{SEVERITY_ICON.get(issue['severity'], '◇◇◇')} {result['explanations'][i]['title']} ({line})"
 
 
 def render_explanation(i: int) -> None:
@@ -197,7 +199,7 @@ def render_test_rows(report: dict, show_original: bool = True) -> None:
         st.caption("No tests were run.")
         return
     s = report["summary"]
-    st.markdown(f"**Results:** ✅ {s.get('pass', 0)} passed · ❌ {s.get('fail', 0)} failed · 👀 {s.get('observed', 0)} observed")
+    st.markdown(f"**Results:** ✓ {s.get('pass', 0)} passed · ✕ {s.get('fail', 0)} failed · ◌ {s.get('observed', 0)} observed")
     for err in report.get("errors", []):
         st.error(err)
     for row in report["rows"]:
@@ -279,7 +281,7 @@ if mode == LEARNING and issues:
                     st.rerun()
                 fb = st.session_state.get("answer_feedback")
                 if fb:
-                    icon = {"correct": "✅", "partially_correct": "🟨", "incorrect": "💭"}.get(fb["verdict"], "ℹ️")
+                    icon = {"correct": "✓", "partially_correct": "◐", "incorrect": "○"}.get(fb["verdict"], "·")
                     st.markdown(f"{icon} {fb['feedback']}")
                     if fb.get("note"):
                         st.caption(fb["note"])
@@ -300,7 +302,7 @@ if mode == LEARNING and issues:
                     st.session_state["prediction"] = {"right": right, "outcome": outcome["outcome"], "why": ltests[pick]["explanation"]}
                 pred = st.session_state.get("prediction")
                 if pred:
-                    st.markdown(("✅ Good prediction. " if pred["right"] else "💭 Not what happened. ") + f"It {pred['outcome']}.")
+                    st.markdown(("✓ Good prediction. " if pred["right"] else "○ Not what happened. ") + f"It {pred['outcome']}.")
                     st.caption(pred["why"])
 
         st.markdown("**Try your own fix**")
@@ -317,9 +319,9 @@ if mode == LEARNING and issues:
         if ev:
             (st.success if ev["resolved"] else st.info)(ev["feedback"])
             for item in ev["got_right"]:
-                st.markdown(f"- ✅ {item}")
+                st.markdown(f"- ✓ {item}")
             for item in ev["remaining"]:
-                st.markdown(f"- 🔧 {item}")
+                st.markdown(f"- ✕ {item}")
             if ev.get("confidence"):
                 st.caption(f"Fix confidence: {ev['confidence']['score']}%. " + " ".join(ev["confidence"]["reasons"]))
             if ev.get("tests"):
@@ -421,11 +423,11 @@ if mode == DEVELOPER and issues:
                 if session_id and not st.session_state.get("decision_done"):
                     reason = st.text_input("Reason for your decision (optional)")
                     d1, d2 = st.columns(2)
-                    if d1.button("✅ Approve and apply", type="primary"):
+                    if d1.button("✦ Approve and apply", type="primary"):
                         wf.decide(session_id, patch, validation, approve=True, reason=reason)
                         st.session_state["decision_done"] = "applied"
                         st.rerun()
-                    if d2.button("✖️ Reject"):
+                    if d2.button("✕ Reject"):
                         wf.decide(session_id, patch, validation, approve=False, reason=reason)
                         st.session_state["decision_done"] = "rejected"
                         st.rerun()
@@ -464,3 +466,5 @@ if show_debug:
     st.subheader("Agent trace")
     for entry in result["logs"] + wf.logs:
         st.write(f"**{entry['step']}:** {entry['message']}")
+
+render_footer()
