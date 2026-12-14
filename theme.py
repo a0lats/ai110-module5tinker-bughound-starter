@@ -171,8 +171,8 @@ HEADER = """
 """
 
 STEPS = {
-    "learning": ["Analyze", "Explain", "Guide", "Your fix", "History"],
-    "developer": ["Analyze", "Explain", "Patch", "Test", "Decide"],
+    "learning": ["Analyze", "Explain", "Hints", "Your fix", "Fixed"],
+    "developer": ["Analyze", "Review", "Fix and test", "Decide", "Done"],
 }
 
 FOOTER = """

@@ -35,7 +35,6 @@ def all_text(at):
 def test_learning_mode_hints_without_revealing_solution():
     at = start()
     assert "divides by a value that could be zero" in all_text(at)
-    button(at, "Start guided debugging").click().run()
     for _ in range(4):
         button(at, "Next hint").click().run()
     assert button(at, "Next hint").disabled  # level 5 is never automatic
@@ -46,7 +45,6 @@ def test_learning_mode_hints_without_revealing_solution():
 
 def test_learning_mode_user_fix_is_evaluated():
     at = start()
-    button(at, "Start guided debugging").click().run()
     fixed = "def average(nums):\n    if not nums:\n        return 0.0\n    total = sum(nums)\n    return total / len(nums)\n"
     at.text_area(key="attempt_code").set_value(fixed).run()
     button(at, "Check my fix").click().run()
@@ -56,7 +54,6 @@ def test_learning_mode_user_fix_is_evaluated():
 
 def test_learning_mode_full_solution_after_confirmation():
     at = start()
-    button(at, "Start guided debugging").click().run()
     next(c for c in at.checkbox if "full solution" in c.label).check().run()
     button(at, "Show full solution").click().run()
     assert "raise ValueError" in all_text(at)
@@ -64,10 +61,8 @@ def test_learning_mode_full_solution_after_confirmation():
 
 def test_developer_mode_patch_tests_assess_approve_and_restore():
     at = start("Developer Mode")
-    button(at, "Propose targeted patch").click().run()
+    button(at, "Fix and test").click().run()
     assert "if not nums:" in all_text(at)
-    button(at, "Generate tests").click().run()
-    button(at, "Run tests and assess").click().run()
     assert any(m.label == "Fix confidence" for m in at.metric)
     assert any(m.label == "Risk level" for m in at.metric)
     button(at, "Approve and apply").click().run()

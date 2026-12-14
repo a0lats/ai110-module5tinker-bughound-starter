@@ -101,7 +101,7 @@ sequenceDiagram
     EX-->>WF: explanations (no corrected code)
     WF-->>UI: issues + explanations + issue confidence
 
-    L->>UI: Start guided debugging
+    L->>UI: Pick an issue (hints open automatically)
     UI->>WF: start_guide(issue)
     WF->>HI: new session (hint plan, questions)
     loop Until the learner fixes it or asks for the answer
@@ -138,16 +138,14 @@ sequenceDiagram
     participant H as History (SQLite)
 
     D->>UI: Analyze (same as Learning Mode)
-    D->>UI: Propose targeted patch
+    D->>UI: Fix and test (one click runs propose, tests and assessment)
     UI->>WF: propose(code, issues)
     WF->>PA: Gemini edits (validated) or offline generators
     PA-->>WF: edits, patched code, diff, flags, unpatched reasons
     WF-->>UI: per-edit removed/added lines and reasons
 
-    D->>UI: Generate tests (review them)
     UI->>WF: generate_tests(code, issues)
     WF->>TG: offline tests + Gemini tests (as data)
-    D->>UI: Run tests and assess
     UI->>WF: validate(code, issues, patch, tests)
     WF->>SB: run tests on original and proposed code
     SB-->>WF: results

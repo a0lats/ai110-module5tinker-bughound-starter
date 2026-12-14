@@ -133,7 +133,13 @@ class Workflow:
         proposed = patch["patched_code"]
         test_report = test_generator.run_comparison(code, proposed, tests) if tests else None
         risk = assess_risk(original_code=code, fixed_code=proposed if proposed != code else "", issues=issues)
-        fix = confidence.fix_confidence(code, proposed, issues, self.analyze_code, test_report, patch.get("flags"))
+        # Score the fix against the issues this patch set out to fix; issues left for a
+        # human decision are reported separately instead of counting against the patch.
+        skipped = {u["issue_index"] for u in patch.get("unpatched", [])}
+        targets = [issue for index, issue in enumerate(issues) if index not in skipped] or issues
+        fix = confidence.fix_confidence(code, proposed, targets, self.analyze_code, test_report, patch.get("flags"))
+        if skipped and patch["edits"]:
+            fix["reasons"].append(f"{len(skipped)} issue(s) need a human decision and were not part of this patch.")
         rule_issues = self._offline_issues(code) if self.client else issues
         issue_scores = [confidence.issue_confidence(i, code, rule_issues)["score"] for i in issues]
         self._log("TEST", f"Risk {risk['level']} ({risk['score']}); fix confidence {fix['score']}%.")

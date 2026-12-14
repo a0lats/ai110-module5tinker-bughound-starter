@@ -208,34 +208,33 @@ session_id = result["session_id"]
 
 if mode == LEARNING:
     stage = 1
-    if st.session_state.get("guide"):
+    g = st.session_state.get("guide")
+    if g and (g["level"] > 0 or g["answers"] or st.session_state.get("prediction")):
         stage = 2
     if st.session_state.get("attempt_eval"):
         stage = 4 if st.session_state["attempt_eval"].get("resolved") else 3
 else:
     stage = 1
-    if st.session_state.get("patch"):
-        stage = 2
-    if st.session_state.get("tests") or st.session_state.get("validation"):
-        stage = 3
     if st.session_state.get("validation"):
+        stage = 3
+    if st.session_state.get("decision_done"):
         stage = 4
 render_steps(mode, stage)
 
 NEXT_STEP = {
     LEARNING: [
         "Read the analysis below.",
-        "Read the explanation, then press Start guided debugging when you're ready.",
-        "Use a hint or answer the question, then try your own fix at the bottom.",
+        "Read the explanation, then take a hint or try your own fix below.",
+        "Keep going: take another hint if you need it, then check your fix at the bottom.",
         "Some things are still open. Check the feedback, take another hint, and try again.",
         "You fixed it. Review your version in the history, or pick another issue.",
     ],
     DEVELOPER: [
         "Read the analysis below.",
-        "Review the issues, then press Propose targeted patch.",
-        "Check each edit and its reason, then generate tests.",
-        "Review the tests, then press Run tests and assess.",
-        "Read the scores and approve or reject the patch.",
+        "Review the issues, then press Fix and test.",
+        "Review the issues, then press Fix and test.",
+        "Check the edits and scores, then approve or reject the patch.",
+        "Done. Compare or restore versions in the history.",
     ],
 }
 if issues:
@@ -322,17 +321,15 @@ if mode == LEARNING and issues:
     st.divider()
     st.subheader("Guided debugging")
     guide = st.session_state.get("guide")
-    if guide is not None and guide["issue"] is not issues[selected] and guide["issue"] != issues[selected]:
-        guide = None
-        st.session_state.pop("guide", None)
-
-    if guide is None:
-        st.write("Work through this bug yourself with hints, questions and tests. The answer stays hidden until you ask for it.")
-        if st.button("Start guided debugging", type="primary"):
-            st.session_state["guide"] = wf.start_guide(issues[selected], code)
-            st.session_state.pop("attempt_eval", None)
-            st.rerun()
-    else:
+    if guide is None or st.session_state.get("guide_for") != selected:
+        # Picking an issue opens its hints right away; no extra start button.
+        guide = wf.start_guide(issues[selected], code)
+        st.session_state["guide"] = guide
+        st.session_state["guide_for"] = selected
+        for key in ("attempt_eval", "prediction", "answer_feedback", "learn_tests"):
+            st.session_state.pop(key, None)
+    st.caption("Work through it with hints, or jump straight to your own fix. The answer stays hidden until you ask for it.")
+    if guide:
         plan = guide["plan"]
         if plan["source"] == "unavailable":
             st.warning(plan["note"])
@@ -365,48 +362,44 @@ if mode == LEARNING and issues:
         with ask_col:
             question = hints.current_question(guide)
             if question:
-                st.markdown("**Think it through**")
-                st.write(question["q"])
-                answer = st.text_area("Your answer", key=f"answer_{len(guide['answers'])}", height=90)
-                if st.button("Submit answer"):
-                    st.session_state["answer_feedback"] = hints.evaluate_answer(guide, question, answer, client)
-                    st.rerun()
-                fb = st.session_state.get("answer_feedback")
-                if fb:
-                    icon = {"correct": "✓", "partially_correct": "◐", "incorrect": "○"}.get(fb["verdict"], "·")
-                    st.markdown(f"{icon} {fb['feedback']}")
-                    if fb.get("note"):
-                        st.caption(fb["note"])
+                with st.expander("Answer a question (optional)", expanded=bool(st.session_state.get("answer_feedback"))):
+                    st.write(question["q"])
+                    answer = st.text_area("Your answer", key=f"answer_{len(guide['answers'])}", height=90)
+                    if st.button("Submit answer"):
+                        st.session_state["answer_feedback"] = hints.evaluate_answer(guide, question, answer, client)
+                        st.rerun()
+                    fb = st.session_state.get("answer_feedback")
+                    if fb:
+                        icon = {"correct": "✓", "partially_correct": "◐", "incorrect": "○"}.get(fb["verdict"], "·")
+                        st.markdown(f"{icon} {fb['feedback']}")
+                        if fb.get("note"):
+                            st.caption(fb["note"])
 
-            st.markdown("**Predict a test**")
-            if "learn_tests" not in st.session_state:
-                st.session_state["learn_tests"] = test_generator.offline_tests(code, [guide["issue"]])
-            ltests = [t for t in st.session_state["learn_tests"] if t["kind"] in ("issue", "regression", "repeat")]
-            if not ltests:
-                st.caption("No testable functions were found for predictions.")
-            else:
-                pick = st.selectbox("Choose a call", list(range(len(ltests))),
-                                    format_func=lambda k: f"{ltests[k]['function']}({', '.join(repr(a) for a in ltests[k]['args'])})")
-                guess = st.radio("What will the ORIGINAL code do?", ["Return a value", "Raise an error"], horizontal=True, key=f"guess_{pick}")
-                if st.button("Reveal result"):
-                    outcome = test_generator.run_single(code, ltests[pick])
-                    right = (guess == "Return a value") == outcome["ok"]
-                    st.session_state["prediction"] = {"right": right, "outcome": outcome["outcome"], "why": ltests[pick]["explanation"]}
-                pred = st.session_state.get("prediction")
-                if pred:
-                    st.markdown(("✓ Good prediction. " if pred["right"] else "○ Not what happened. ") + f"It {pred['outcome']}.")
-                    st.caption(pred["why"])
+            with st.expander("Predict a test (optional)", expanded=bool(st.session_state.get("prediction"))):
+                if "learn_tests" not in st.session_state:
+                    st.session_state["learn_tests"] = test_generator.offline_tests(code, [guide["issue"]])
+                ltests = [t for t in st.session_state["learn_tests"] if t["kind"] in ("issue", "regression", "repeat")]
+                if not ltests:
+                    st.caption("No testable functions were found for predictions.")
+                else:
+                    pick = st.selectbox("Choose a call", list(range(len(ltests))),
+                                        format_func=lambda k: f"{ltests[k]['function']}({', '.join(repr(a) for a in ltests[k]['args'])})")
+                    guess = st.radio("What will the ORIGINAL code do?", ["Return a value", "Raise an error"], horizontal=True, key=f"guess_{pick}")
+                    if st.button("Reveal result"):
+                        outcome = test_generator.run_single(code, ltests[pick])
+                        right = (guess == "Return a value") == outcome["ok"]
+                        st.session_state["prediction"] = {"right": right, "outcome": outcome["outcome"], "why": ltests[pick]["explanation"]}
+                        st.rerun()
+                    pred = st.session_state.get("prediction")
+                    if pred:
+                        st.markdown(("✓ Good prediction. " if pred["right"] else "○ Not what happened. ") + f"It {pred['outcome']}.")
+                        st.caption(pred["why"])
 
         st.markdown("**Try your own fix**")
         attempt = st.text_area("Edit the code and check it", value=code, height=200, key="attempt_code")
-        a_col, b_col = st.columns([1, 1])
-        if a_col.button("Check my fix", type="primary"):
+        if st.button("Check my fix", type="primary", use_container_width=True):
             with loading("Running your version in the sandbox"):
                 st.session_state["attempt_eval"] = wf.submit_attempt(guide, attempt, session_id)
-            st.rerun()
-        if b_col.button("End guided session"):
-            st.session_state.pop("guide", None)
-            st.session_state.pop("attempt_eval", None)
             st.rerun()
         ev = st.session_state.get("attempt_eval")
         if ev:
@@ -435,16 +428,22 @@ if mode == DEVELOPER and issues:
             render_explanation(i, show_code=False)
 
     st.divider()
-    st.subheader("Proposed patch")
-    if st.button("Propose targeted patch", type="primary"):
-        with loading("Building a minimal patch"):
-            st.session_state["patch"] = wf.propose(code, issues, session_id)
-            for key in ("tests", "validation", "decision_done"):
-                st.session_state.pop(key, None)
+    if st.button("Fix and test", type="primary", use_container_width=True,
+                 help="Builds a minimal patch, generates tests, runs them on both versions in the sandbox, and scores the result."):
+        for key in ("patch", "tests", "validation", "decision_done"):
+            st.session_state.pop(key, None)
+        with loading("Building a minimal patch and running tests in the sandbox"):
+            new_patch = wf.propose(code, issues, session_id)
+            generated = wf.generate_tests(code, issues) if new_patch["edits"] else {"tests": [], "notes": []}
+            new_validation = wf.validate(code, issues, new_patch, generated["tests"] or None)
+            if session_id and new_patch["edits"]:
+                wf.record_proposal(session_id, new_patch, new_validation)
+        st.session_state.update({"patch": new_patch, "tests": generated, "validation": new_validation})
         st.rerun()
 
     patch = st.session_state.get("patch")
     if patch:
+        st.subheader("Proposed patch")
         st.caption(f"Source: {patch['source']}")
         for note in patch["notes"]:
             st.caption(note)
@@ -452,7 +451,7 @@ if mode == DEVELOPER and issues:
             st.warning(f"Flagged for review: {flag}")
         if not patch["edits"]:
             st.info("No automatic patch was produced.")
-        with st.expander(f"Edit details ({len(patch['described'])} edits)", expanded=stage == 2):
+        with st.expander(f"Edit details ({len(patch['described'])} edits)", expanded=False):
             for k, edit in enumerate(patch["described"], start=1):
                 with st.container(border=True):
                     if edit["end"] < edit["start"]:
@@ -473,33 +472,19 @@ if mode == DEVELOPER and issues:
             with c2:
                 render_code(patch["patched_code"], added=added_lines, title="After · added lines highlighted")
 
-            st.divider()
-            st.subheader("Tests")
-            if st.button("Generate tests"):
-                st.session_state["tests"] = wf.generate_tests(code, issues)
-                st.session_state.pop("validation", None)
-                st.rerun()
-            gen = st.session_state.get("tests")
-            if gen:
-                for note in gen["notes"]:
-                    st.caption(note)
-                with st.expander(f"{len(gen['tests'])} test(s) generated. Review them before running", expanded=stage == 3):
-                    for t in gen["tests"]:
-                        st.markdown(f"- `{t['function']}({', '.join(repr(a) for a in t['args'])})` · {t['category']} · {t['explanation']}")
-
-            run_label = "Run tests and assess" if gen else "Assess without tests"
-            if st.button(run_label, type="primary"):
-                with loading("Running tests in the sandbox"):
-                    validation = wf.validate(code, issues, patch, gen["tests"] if gen else None)
-                    st.session_state["validation"] = validation
-                    if session_id:
-                        wf.record_proposal(session_id, patch, validation)
-                st.rerun()
+            gen = st.session_state.get("tests") or {"tests": [], "notes": []}
+            for note in gen["notes"]:
+                st.caption(note)
 
             validation = st.session_state.get("validation")
             if validation:
                 if validation.get("tests"):
-                    render_test_rows(validation["tests"])
+                    st.divider()
+                    st.subheader("Tests")
+                    with st.expander(f"{len(gen['tests'])} generated tests, run on the original and the patched code", expanded=bool(validation["tests"]["summary"].get("fail"))):
+                        render_test_rows(validation["tests"])
+                    s_ = validation["tests"]["summary"]
+                    st.markdown(f"**Results:** ✓ {s_.get('pass', 0)} passed · ✕ {s_.get('fail', 0)} failed · ◌ {s_.get('observed', 0)} observed")
                 st.divider()
                 st.subheader("Assessment")
                 risk, fix = validation["risk"], validation["fix_confidence"]
